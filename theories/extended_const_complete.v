@@ -623,7 +623,8 @@ Theorem interp_instantiate_complete hs s m v_imps t_imps t_imps_mod t_exps messa
 Proof.
   move => HST Hcheck Himps Hsub.
   pose proof (module_type_checker_sound _ _ _ _ Hcheck) as Hvalid.
-  destruct Hvalid as [[old_registry [old_names [Hclosed [Hconsistent Hruntime]]]] Hcomponents].
+  destruct Hvalid as [[old_registry [old_names [Hclosed [Hconsistent [Hruntime Hannotations]]]]]
+    Hcomponents].
   assert (Hregistry : canonical_registry_valid s.(s_types)).
   { apply canonical_registry_validb_correct. exact (proj1 HST). }
   destruct Hsub as [registry [typeids [expected [Hcanonical [Hexpected Matching]]]]].
@@ -736,7 +737,8 @@ Proof.
   move => Store Check Imports [registry [names [Closed Expected]]].
   eapply interp_instantiate_complete; try eassumption.
   have Valid := module_type_checker_sound _ _ _ _ Check.
-  destruct Valid as [[source_registry [source_names [Source [Consistent Runtime]]]] _].
+  destruct Valid as [[source_registry [source_names [Source [Consistent [Runtime Annotations]]]]]
+    _].
   have BaseValid : canonical_registry_valid (s_types s).
   { apply canonical_registry_validb_correct. exact (proj1 Store). }
   destruct (validated_closing_portable _ _ _ _ BaseValid Source Consistent)

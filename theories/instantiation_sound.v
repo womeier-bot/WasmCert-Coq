@@ -616,7 +616,7 @@ Proof.
   have RuntimeDefaults : forall n code, List.nth_error mod_funcs n = Some code ->
       runtime_local_slots (s_types s') typeids (modfunc_locals code) <> None.
   { move => n code Code.
-    destruct Hdecl as [source_registry [source_names [Closing [Identity Runtime]]]].
+    destruct Hdecl as [source_registry [source_names [Closing [Identity [Runtime Annotations]]]]].
     unfold module_runtime_types_closedb in Runtime.
     rewrite ValidatedSource in Runtime.
     move/andP: Runtime => [_ Defaults].

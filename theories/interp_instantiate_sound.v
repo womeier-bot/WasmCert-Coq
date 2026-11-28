@@ -27,7 +27,10 @@ Proof.
   destruct (source_type_identitiesb registry ids (List.concat (mod_types m)) ids)
     eqn:Hidentity => //.
   destruct (module_runtime_types_closedb registry ids m) eqn:Hruntime => //.
-  split; first by exists registry, ids; repeat split.
+  destruct (module_annotations_validb m) eqn:Hannotations => //.
+  split.
+  { exists registry, ids; repeat split => //.
+    by apply module_annotations_validb_correct. }
   unfold module_components_type_checker in Hmodcheck.
   destruct m.
   destruct (gather_m_f_types (List.concat mod_types) mod_funcs) as [fts | ] eqn:Hmftypes => //;

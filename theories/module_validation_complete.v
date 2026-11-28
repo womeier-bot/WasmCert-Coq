@@ -213,7 +213,7 @@ Theorem module_type_checker_complete m impts expts :
 Proof.
   destruct m.
   rewrite /module_typing.
-  move => [[registry [ids [Hclosed [Hidentity Hruntime]]]] Hcomponents].
+  move => [[registry [ids [Hclosed [Hidentity [Hruntime Hannotations]]]]] Hcomponents].
   unfold module_components_typing in Hcomponents.
   move: Hcomponents.
   move => [fts [tts [mts [gts [rts [dts
@@ -262,7 +262,11 @@ Proof.
   cbn [tc_tables const_context_add_globals] in Hrts.
   cbn [tc_mems const_context_add_globals] in Hdts.
   unfold module_type_checker.
-  rewrite Hclosed Hidentity Hruntime /=.
+  have Annotations : module_annotations_validb
+    (Build_module mod_types mod_funcs mod_tables mod_mems mod_globals mod_elems
+      mod_datas mod_start mod_imports mod_exports).
+  { by apply module_annotations_validb_correct. }
+  rewrite Hclosed Hidentity Hruntime Annotations /=.
   unfold module_components_type_checker.
   rewrite Hfts Himpts Hrts Hdts.
   change ((if all source_subtype_valid (List.concat mod_types) &&
@@ -299,6 +303,15 @@ Proof.
     by apply module_type_checker_complete.
   - move => [message Hcheck].
     by eapply module_type_checker_sound; eauto.
+Qed.
+
+Corollary module_type_checker_annotations_valid m impts expts message :
+  module_type_checker m = (Some (impts, expts), message) ->
+  module_annotations_valid m.
+Proof.
+  move/module_type_checker_sound =>
+    [[registry [ids [Closed [Identity [Runtime Annotations]]]]] Components].
+  exact Annotations.
 Qed.
 
 End Host.

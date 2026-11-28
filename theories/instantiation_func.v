@@ -241,7 +241,8 @@ Definition module_type_checker (m : module) : option ((list extern_type) * (list
   match close_and_validate_type_groups nil (module_type_groups m) with
   | Some (registry, ids) =>
        if source_type_identitiesb registry ids (List.concat m.(mod_types)) ids &&
-           module_runtime_types_closedb registry ids m
+           module_runtime_types_closedb registry ids m &&
+           module_annotations_validb m
       then module_components_type_checker m
       else (None, "inconsistent closed module type signatures")
   | None => (None, "invalid module type declarations")

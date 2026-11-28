@@ -165,6 +165,13 @@
 
 (rule
  (alias runtest)
+ (deps source_annotations_binary.py)
+ (action
+  (run python3 %{dep:source_annotations_binary.py}
+   %{exe:../src/wasm_coq_interpreter.exe})))
+
+(rule
+ (alias runtest)
  (deps run_wast_runner_test.sh ../run_wast.sh)
  (action (run bash %{dep:run_wast_runner_test.sh} %{dep:../run_wast.sh})))
 

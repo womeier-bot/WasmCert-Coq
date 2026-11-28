@@ -5,6 +5,7 @@ From mathcomp Require Import ssreflect ssrbool ssrnat eqtype seq.
 From Wasm Require Import list_extra datatypes datatypes_properties
                         binary_format_parser operations
                          typing opsem type_checker memory gc_declaration_typing.
+From Wasm Require Export source_annotation_validity.
 From Stdlib Require Import ZArith.
 
 (* see common.v *)
@@ -694,7 +695,8 @@ Definition module_typing (m : module) (impts expts : list extern_type) : Prop :=
   (exists registry ids,
     close_and_validate_type_groups nil (module_type_groups m) = Some (registry, ids) /\
     source_type_identitiesb registry ids (List.concat m.(mod_types)) ids = true /\
-    module_runtime_types_closedb registry ids m = true) /\
+    module_runtime_types_closedb registry ids m = true /\
+    module_annotations_valid m) /\
   module_components_typing m impts expts.
 
 (** std-doc:
