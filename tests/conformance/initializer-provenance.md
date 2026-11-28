@@ -1,12 +1,11 @@
-# CLOSED integration: six core assertion deltas
+# Defined-global initializer byte-test provenance
 
-## Scope and baseline
+## Historical source semantics
 
-The comparison is against committed `abe4854c7ea6ed1bec66ecf87b748c7780e00edc`.
-Its recorded core+multi-memory profile is 54,853/54,853; the combined tree is
-54,847/54,853. These **six failed assertions remain failures**, not excluded
-commands or successes. The original root/profile fixtures and strict stage
-oracle are unchanged. This report does not depend on indexed-call validation.
+The original root/profile fixtures and strict stage oracle are unchanged.
+The binary controls below are separate tests of final initialization semantics,
+not edits to historical assertions. Current integration status and audit results
+are recorded in the draft PR description.
 
 The baseline source explains each difference:
 [`instantiation_func.v` at abe4854, lines 195, 209–211](https://github.com/womeier/WasmCert-Coq/blob/abe4854c7ea6ed1bec66ecf87b748c7780e00edc/theories/instantiation_func.v#L195-L211)
@@ -16,10 +15,10 @@ fails validation as unknown. No initializer execution is reached.
 This is a source-path comparison plus the recorded committed-tree audit,
 not a claim that a second historical executable was rebuilt.
 
-The CLOSED integration deliberately checks globals sequentially, exposing
+Final Wasm 3 checks globals sequentially, exposing
 only already-initialized predecessors, then checks elem/data initializers with
 all initialized globals. Its runtime evaluator follows the same order. The
-six modules now **parse, validate and instantiate**; the old `assert_invalid`
+six modules must **parse, validate and instantiate**; the old `assert_invalid`
 expectation therefore fails at validation acceptance, not at decoding, a crash,
 table allocation, or a wrong runtime result.
 
@@ -75,11 +74,12 @@ At final-spec pin `04931610158e1ae1c69a3abf49e73984c0d4ddaf`,
 
 Reinstating the baseline imported-only restriction would reject valid final
 Wasm 3 modules, not repair closed storage or initialization semantics.
-The six assertions are retained and reported as version mismatches.
+The six historical assertions remain unchanged. The final-version profile
+selects complete official final initializer files rather than patching them.
 
 ## Runtime and rejection controls
 
-`tests/extended_const_visibility_binary.py` supplies 14 independent production
+`tests/extended_const_visibility_binary.py` supplies independent production
 byte tests:
 
 - All six exact modules parse, validate and instantiate.
@@ -92,21 +92,53 @@ byte tests:
 - Self and forward global initializer references are rejected at **validation**.
 
 These controls observe actual state/value transfer rather than merely a
-successful validator return. They pass 14/14 on the combined executable.
-No new test changes an existing assertion, masks a rejection stage, or counts
-a crash as a pass.
+successful validator return. No test changes an existing assertion, masks a
+rejection stage, or counts a crash as a pass.
 
-## Selective indexed-call integration
+```sh
+dune build -j 1
+python3 tests/extended_const_visibility_binary.py \
+  _build/default/src/wasm_coq_interpreter.exe
+```
 
-Published `9c7c772d93e9b27f86605eebb8bf99923afd6fcc` is reused by inspected
-patch, not by a branch merge. Only its nullable indexed validator/typing,
-operand/caller closure lemmas, interpreter safety, preservation, reflection
-and executable tests are imported; existing combined codecs, optional locals,
-tail covariance and explicit tables are retained.
+## Final-version profile reproduction
 
-The active merge parents remain `abe4854` and exact `3687537`. No additional
-parent or uncommitted owner state is imported. The fifth minimal probe now
-validates and null-traps (2/2); the other four remain 0/2 each. The new exact
-runtime regression count is 106/106 on this branch, not the owner's different
-120-case suite. Full final-tail audit improves to 54/176 (16/51 direct,
-21/72 indirect, 17/53 reference), with every binary command retained.
+```sh
+python3 -B tests/prepare_final_memory_const_binary.py \
+  --wasm-tools /path/to/wasm-tools-1.263.0 \
+  --output /tmp/opencode/new-empty-final-memory-const
+bash run_wast.sh /tmp/opencode/new-empty-final-memory-const
+```
+
+The testsuite pin is `b497cbb853db21be875bd5c81fcc3334168fb0b4`.
+The complete-file precedence is root < official multi-memory < final
+`proposals/wasm-3.0/{data,elem,global}.wast`. The three older
+`proposals/extended-const/` files still contain the six obsolete assertions;
+they are **not** a final-version replacement. No source assertions are edited.
+
+`provenance.json` records all selected/superseded source paths and hashes,
+output hashes, encoder version, source command/line/hash to output command
+mapping, and exact deferred text-only malformed assertions. Every binary-scope
+command in every selected final file is retained. Whole-file version
+replacements are explicit; a superseded historical assertion is not counted as
+a passing final command. Unreplaced root files are copied without changes.
+The profile covers memory and final initializer files, **not all Wasm 3**.
+
+Script-only compatibility requirements are recorded without rewriting or
+removing commands. In particular, final `global.wast:659`, command 115, uses
+`(assert_return (invoke "get-elem" (i32.const 0)) (ref.null))`. The installed
+wasm 2.0.2 script frontend rejects the unannotated `(ref.null)` result;
+`(ref.null extern)` is accepted. The profile preserves the original result
+oracle, marks its source command with `script_frontend_requirement`, and does
+not count a crashed file's unreported commands as passes. This is a script
+frontend requirement, not permission to relax production binary validation.
+
+Run the unchanged historical profiles separately:
+
+```sh
+bash run_wast.sh wast_testsuite
+python3 -B tests/prepare_multi_memory_binary.py \
+  --wasm-tools /path/to/wasm-tools-1.263.0 \
+  --output /tmp/opencode/new-empty-historical-memory
+bash run_wast.sh /tmp/opencode/new-empty-historical-memory
+```

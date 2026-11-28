@@ -1,27 +1,12 @@
 # Binary tail-call conformance
 
-## CLOSED integration audit
+## Reproducible profiles
 
-The resolved merge of `3687537488d2c3eabbc7a6cb54f010caa5b0e558`, with published
-`9c7c772` selectively adapted, passes full build, forced tests and kernel
-checking. Fresh executable results
-are **54/176** final-tail commands (16/51 direct, 21/72 indirect, 17/53 reference), **2/10** across the
-five indexed probes, **54,847/54,853** core+memory, and **53,978/54,004** on the
-unchanged historical root. All binary commands are retained; no crashes count
-as passes. The nullable indexed tail-call probe validates and null-traps
-(2/2). The four other probes parse but fail validation. Positive canonical
-`ref.func` and indexed-result source subtyping remain separately owned work.
-
-The six additional core+memory failures are two old assertions each in
-`data.wast`, `elem.wast` and `global.wast` rejecting defined immutable
-`global.get` in constant expressions. The incoming extended-constant
-implementation accepts these. No fixtures or stage checks were changed.
-Equivalent minimal modules for all three shapes independently pass
-`wasm-tools 1.263.0 validate --features=wasm3`.
-The six exact binaries, baseline checking paths, pinned final rules and 14
-runtime/rejection controls are documented in
-[`docs/closed-integration-audit.md`](../../docs/closed-integration-audit.md).
-Older counts elsewhere are historical, not a claim that this audit is green.
+[Initializer provenance](initializer-provenance.md) records exact historical
+bytes, pinned final rules, runtime/rejection controls and the separate final
+memory/initializer profile. Historical source oracles remain unchanged.
+Current plans, integration status and complete audit results belong in
+[draft PR #6's description](https://github.com/womeier/WasmCert-Coq/pull/6).
 
 ## Shared expression/code proof scope
 

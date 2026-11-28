@@ -7,6 +7,7 @@ malformed assertions are reported separately, never counted as passes.
 """
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -16,20 +17,40 @@ import tempfile
 
 def forms(source):
     """Return parenthesized spans, ignoring strings and nested comments."""
-    token = re.compile(r';;[^\n]*|\(;|;\)|"(?:\\.|[^"\\])*"|[()]', re.S)
     stack, spans, comment = [], [], 0
-    for match in token.finditer(source):
-        word = match.group()
-        if word == "(;":
+    i = 0
+    while i < len(source):
+        pair = source[i:i + 2]
+        if pair == "(;":
             comment += 1
-        elif word == ";)" and comment:
-            comment -= 1
-        elif not comment:
-            if word == "(":
-                stack.append(match.start())
-            elif word == ")":
-                start = stack.pop()
-                spans.append((start, match.end(), len(stack)))
+            i += 2
+        elif comment:
+            if pair == ";)":
+                comment -= 1
+                i += 2
+            else:
+                i += 1
+        elif pair == ";;":
+            end = source.find("\n", i)
+            i = len(source) if end < 0 else end + 1
+        elif source[i] == '"':
+            i += 1
+            while i < len(source) and source[i] != '"':
+                i += 2 if source[i] == "\\" else 1
+            if i >= len(source):
+                raise ValueError("unterminated string")
+            i += 1
+        elif source[i] == "(":
+            stack.append(i)
+            i += 1
+        elif source[i] == ")":
+            if not stack:
+                raise ValueError("unbalanced input")
+            start = stack.pop()
+            i += 1
+            spans.append((start, i, len(stack)))
+        else:
+            i += 1
     if stack or comment:
         raise ValueError("unbalanced input")
     return sorted(spans)
@@ -49,16 +70,31 @@ def convert(tool, source, destination):
         commands = json.loads(manifest.read_text())["commands"]
         if len(commands) != len(top):
             raise ValueError("JSON/source command count mismatch")
-        output, binary, text_only = [], 0, []
-        for command, (a, b) in zip(commands, top):
+        output, binary, text_only, mapping = [], 0, [], []
+        for ordinal, (command, (a, b)) in enumerate(zip(commands, top), 1):
             original = text[a:b]
+            entry = {
+                "source_command": ordinal,
+                "source_line": text.count("\n", 0, a) + 1,
+                "source_end_line": text.count("\n", 0, b) + 1,
+                "kind": command["type"],
+                "source_sha256": hashlib.sha256(original.encode()).hexdigest(),
+                "output_command": len(output) + 1,
+            }
+            mapping.append(entry)
             if "filename" not in command:
+                if re.search(r"\(ref\.null\s*\)", original):
+                    entry["script_frontend_requirement"] = (
+                        "untyped ref.null script result; retained unchanged, not counted as a pass")
                 output.append(original)
                 continue
             if command["module_type"] != "binary":
                 if command["type"] != "assert_malformed":
                     raise ValueError(f"unsupported text command: {command}")
                 text_only.append(command["line"])
+                entry["output_command"] = None
+                entry["deferred"] = "text-only assert_malformed"
+                entry["source_text"] = original
                 continue
             modules = [(x, y) for x, y, _ in spans if a <= x < y <= b
                        and re.match(r"\(module(?:\s|\))", text[x:y])]
@@ -68,6 +104,7 @@ def convert(tool, source, destination):
             name = re.match(r"\(module\s+(\$[^\s()]+)", text[x:y])
             identifier = name[1] + " " if name else ""
             data = (directory / command["filename"]).read_bytes()
+            entry["module_sha256"] = hashlib.sha256(data).hexdigest()
             encoded = "".join(f"\\{byte:02x}" for byte in data)
             module = f'(module {identifier}binary "{encoded}")'
             output.append(text[a:x] + module + text[y:b])
@@ -78,7 +115,14 @@ def convert(tool, source, destination):
             + "\n".join(output) + "\n"
         )
         print(f"{source}: {len(output)} binary-scope commands, {binary} modules; "
-              f"{len(text_only)} text-only assertions outside scope at {text_only}")
+               f"{len(text_only)} text-only assertions outside scope at {text_only}")
+        return {
+            "source_commands": len(top),
+            "retained_commands": len(output),
+            "binary_modules": binary,
+            "deferred_text_commands": len(text_only),
+            "commands": mapping,
+        }
 
 
 if __name__ == "__main__":

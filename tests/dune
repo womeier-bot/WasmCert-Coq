@@ -90,6 +90,11 @@
 
 (rule
  (alias runtest)
+ (deps test_final_profile.py binary_wast.py prepare_final_memory_const_binary.py)
+ (action (run python3 -B %{dep:test_final_profile.py})))
+
+(rule
+ (alias runtest)
  (deps gc_import_boundary_binary.py)
  (action
   (run python3 %{dep:gc_import_boundary_binary.py}
