@@ -11,15 +11,14 @@ From Wasm Require Import datatypes binary_format_parser binary_format_printer
 Local Notation byte := Byte.byte.
 
 From Wasm Require Import gc_binary_parser_properties.
+From Wasm Require Import binary_format_declaration_properties.
 
 Lemma parse_source_heap_complete n :
   parser_complete
-    (parse_gc_heap_type (Toks := SizedList byte) (M := option) (n := n))
+    (parse_source_heap_type (Toks := SizedList byte) (M := option) (n := n))
     heap_type_encoding.
 Proof.
-  unfold parse_gc_heap_type.
-  eapply parser_complete_map; [apply parse_gc_abstract_heap_complete|].
-  intros bs heap [abstract [Encoded Value]]; exists abstract; auto.
+  exact (parse_declaration_heap_complete n).
 Qed.
 
 Definition indexed_instruction_encoding (opcode : byte)

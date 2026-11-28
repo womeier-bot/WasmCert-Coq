@@ -14,6 +14,7 @@ From Wasm Require Import datatypes numerics bytes common binary_format_parser
   leb128_printer_properties leb128_unsigned_printer_properties
   binary_format_simd_complete.
 From Wasm Require Import gc_types gc_binary gc_binary_parser_properties.
+From Wasm Require Import binary_format_declaration_properties.
 Local Notation byte := Byte.byte.
 
 Definition binary_index_wf x := (x <= 4294967295)%N.
@@ -228,6 +229,9 @@ Inductive atomic_binary_wf : basic_instruction -> Prop :=
     binary_index_wf fallback -> atomic_binary_wf (BI_br_table labels fallback)
 | ABW_ref_null : forall abstract,
     atomic_binary_wf (BI_ref_null (shared_heap_of_abstract abstract))
+| ABW_ref_null_source : forall heap,
+    declaration_heap_binary_wf heap ->
+    atomic_binary_wf (BI_ref_null heap)
 | ABW_ref_i31 : atomic_binary_wf BI_ref_i31
 | ABW_i31_get : forall signed, atomic_binary_wf (BI_i31_get signed)
 | ABW_select : forall ts,
@@ -322,10 +326,12 @@ Proof.
       induction H; constructor; [now apply binary_of_index_encoding |assumption].
     + now apply binary_of_index_encoding.
   - left; apply control_ref_null.
-    exists abstract; split; [|reflexivity].
+    left; left; exists abstract; split; [|reflexivity].
     exists (encode_abstract_heap abstract); split.
     + destruct abstract; reflexivity.
     + apply decode_abstract_heap_correct; apply abstract_heap_codec_roundtrip.
+  - left; apply control_ref_null.
+    now apply binary_of_declaration_heap_encoding.
   - left; apply control_ref_i31.
     change (index_encoding (binary_of_idx 28%N) 28%N).
     apply binary_of_index_encoding; unfold binary_index_wf; lia.

@@ -154,6 +154,21 @@ Proof.
       change (0 <= Z.of_N n <= 18446744073709551615)%Z. lia.
 Qed.
 
+Lemma decoded_address_value a v n :
+  address_of_value a v = Some n -> value_of_address a n = v.
+Proof.
+  destruct a, v as [i|i|f|f]; cbn [address_of_value]; try discriminate;
+    intro Decoded; injection Decoded as Equal; subst n.
+  - change (VAL_int32 (Wasm_int.Int32.repr
+      (Z.of_N (Z.to_N (Wasm_int.Int32.unsigned i)))) = VAL_int32 i).
+    rewrite Z2N.id; [now rewrite Wasm_int.Int32.repr_unsigned|].
+    pose proof (Wasm_int.Int32.unsigned_range i). lia.
+  - change (VAL_int64 (Wasm_int.Int64.repr
+      (Z.of_N (Z.to_N (Wasm_int.Int64.unsigned i)))) = VAL_int64 i).
+    rewrite Z2N.id; [now rewrite Wasm_int.Int64.repr_unsigned|].
+    pose proof (Wasm_int.Int64.unsigned_range i). lia.
+Qed.
+
 Lemma address_of_value_bound a v n :
   address_of_value a v = Some n -> (n < address_bound a)%N.
 Proof.

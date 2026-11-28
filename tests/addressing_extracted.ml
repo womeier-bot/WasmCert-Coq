@@ -196,10 +196,12 @@ let () =
       tt_address_type = A.AT_i64 } in
   let core_tt32 : table_type =
     { core_tt64 with tt_address_type = A.AT_i32 } in
+  let closed_tt64 = some "close actual table64 descriptor" (close_table_type [] core_tt64) in
+  let closed_tt32 = some "close actual table32 descriptor" (close_table_type [] core_tt32) in
   check "core table imports distinguish address widths"
-    (not (import_table_subtyping core_tt64 core_tt32) &&
-     not (import_table_subtyping core_tt32 core_tt64));
-  let core_table = gen_table_instance core_tt64 (VAL_ref_null HT_func) in
+    (not (closed_import_subtyping [] (CET_table closed_tt64) (CET_table closed_tt32)) &&
+     not (closed_import_subtyping [] (CET_table closed_tt32) (CET_table closed_tt64)));
+  let core_table = gen_table_instance closed_tt64 (VAL_ref_null HT_func) in
   let core_table_grown = some "core table64 growth"
       (growtable core_table one (VAL_ref_func (n "8"))) in
   check "core table growth retains address type"

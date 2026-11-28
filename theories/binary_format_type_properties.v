@@ -10,44 +10,11 @@ From Wasm Require Import datatypes binary_format_parser binary_format_printer
 From Wasm Require Import gc_types gc_binary gc_binary_parser_properties.
 Local Notation byte := Byte.byte.
 
-Lemma fixed_encoding_head {A} (opcode : byte) (expected : A) bytes value :
-  bytes = opcode :: nil /\ value = expected ->
-  exists tail, bytes = opcode :: tail.
-Proof. intros [Bytes _]; now exists nil. Qed.
-
-Ltac byte_type_dispatch opcode Complete Head :=
-  first
-    [exact Complete
-    |apply parser_complete_alt_left; exact Complete
-    |eapply parser_complete_alt_right_initial with (actual := opcode);
-     [numeric_initial
-     |discriminate
-     |exact Head
-     |byte_type_dispatch opcode Complete Head]].
-
-Lemma parse_number_type_byte_complete n t :
-  parser_complete
-    (parse_number_type (Toks := SizedList byte) (M := option) (n := n))
-    (fun bytes value => bytes = binary_of_number_type t :: nil /\ value = t).
-Proof.
-  destruct t; cbn [binary_of_number_type]; unfold parse_number_type;
-    lazymatch goal with
-    | |- parser_complete _ (fun bytes value =>
-        bytes = ?opcode :: nil /\ value = ?ty) =>
-      byte_type_dispatch opcode (fixed_instruction_complete n opcode ty)
-        (fixed_encoding_head opcode ty)
-    end.
-Qed.
-
-Theorem parse_number_type_complete n :
-  parser_complete
-    (parse_number_type (Toks := SizedList byte) (M := option) (n := n))
-    (fun bytes t => bytes = binary_of_number_type t :: nil).
-Proof.
-  intros m bound input prefix suffix t Bytes Encoding.
-  apply (parse_number_type_byte_complete n t
-    m bound input prefix suffix t Bytes); auto.
-Qed.
+From Wasm Require Export binary_format_source_leaf_properties.
+From Wasm Require Import binary_format_declaration_properties.
+Definition fixed_encoding_head :=
+  @binary_format_source_leaf_properties.fixed_encoding_head.
+Arguments fixed_encoding_head {A} opcode expected bytes value _.
 
 Theorem parse_reference_type_complete n :
   parser_complete
@@ -109,7 +76,7 @@ Proof.
     apply (Complete m bound input prefix suffix (T_vec T_v128) Bytes); auto.
   - assert (Complete : parser_complete
       (parse_value_type (Toks := SizedList byte) (M := option) (n := n))
-      (fun bytes value => reference_type_encoding bytes rt /\
+       (fun bytes value => declaration_reference_encoding bytes rt /\
         value = T_ref rt)).
     { unfold parse_value_type.
       eapply parser_complete_alt_right with
@@ -125,14 +92,14 @@ Proof.
             eapply parser_sound_cmap; [apply parser_sound_exact_byte |].
             intros bs b [Enc _]; exact Enc.
           * intros bs t Enc. destruct t; auto.
-        + eapply parser_complete_map; [apply parse_reference_type_complete |].
+         + eapply parser_complete_map; [apply parse_declaration_reference_complete |].
           intros bs value [Enc Value]; exists rt; auto.
         + intros xs ys tail1 tail2 a b [X _] [Y _] Same.
-          destruct (reference_type_head_bounds ys rt Y) as [first [rest [Head Bound]]].
+           destruct (declaration_reference_head ys rt Y) as [first [rest [Head Bound]]].
           subst xs ys. inversion Same; subst first.
           change (99 <= 123 < 123)%N in Bound; lia.
       - intros xs ys tail1 tail2 a b [t [X _]] [Y _] Same.
-        destruct (reference_type_head_bounds ys rt Y) as [first [rest [Head Bound]]].
+         destruct (declaration_reference_head ys rt Y) as [first [rest [Head Bound]]].
         subst xs ys. inversion Same; subst first.
          destruct t;
            first [change (99 <= 127 < 123)%N in Bound
@@ -148,7 +115,7 @@ Proof.
   destruct t as [nt|vt|rt|]; cbn; intros Encoding Same; [| | |contradiction].
   - subst bytes. destruct nt; discriminate.
   - subst bytes. destruct vt; discriminate.
-  - destruct (reference_type_head_bounds bytes rt Encoding)
+   - destruct (declaration_reference_head bytes rt Encoding)
       as [first [rest [Head Bound]]].
     subst bytes. inversion Same; subst first.
     change (99 <= 64 < 123)%N in Bound; lia.
@@ -189,7 +156,7 @@ Proof.
 Qed.
 
 Definition source_reference_binary_wf reference :=
-  exists abstract, reference = shared_reference_of_abstract abstract.
+  declaration_heap_binary_wf (ref_heap reference).
 
 Definition source_value_binary_wf t :=
   match t with
@@ -202,15 +169,7 @@ Lemma binary_of_source_value_encoding t :
   source_value_binary_wf t ->
   value_type_encoding (binary_of_value_type t) t.
 Proof.
-  destruct t as [nt|vt|reference|]; simpl; intro Wf; try reflexivity;
-    try contradiction.
-  destruct Wf as [abstract Value]; subst reference.
-  exists abstract; split; [|reflexivity].
-  rewrite shared_reference_printer_correspondence.
-  unfold abstract_reference_prefix.
-  apply decode_abstract_reference_sound.
-  pose proof (abstract_reference_codec_roundtrip abstract nil) as Roundtrip.
-  now rewrite app_nil_r in Roundtrip.
+  exact (binary_of_declaration_value_encoding t).
 Qed.
 
 Definition block_type_binary_wf bt :=

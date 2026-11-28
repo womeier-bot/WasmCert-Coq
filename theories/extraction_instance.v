@@ -48,7 +48,7 @@ Module Type Parametric_host.
 
   Axiom host_application_respect : forall hs s ts1 ts2 h vs hs' s' r,
       host_apply_pure hs s (Tf ts1 ts2) h vs = (hs', Some (s', r)) ->
-      result_types_agree s' ts2 r.
+       result_types_agree s' nil ts2 r.
 
 End Parametric_host.
 
@@ -72,6 +72,11 @@ Module Utility.
       Definition close_validated := close_and_validate_type_groups.
       Definition close_functions registry types :=
         close_and_validate_type_groups registry (function_type_groups types).
+      Definition close_reference := close_reference_type.
+      Definition close_table := close_table_type.
+      Definition close_global := close_global_type.
+      Definition close_import := close_import_desc.
+      Definition match_import := closed_import_subtyping.
       Definition composite_matches := closed_composite_matchesb.
       Definition close := close_type_groups.
       Definition expand := expand_defined_type.
@@ -216,6 +221,11 @@ Definition expand_function := expand_inst_function_type.
 Definition native_function_type := native_func_defined_type.
 Definition lookup_function_type := lookup_func_defined_type.
 Definition instance_context := inst_typing.
+Definition classify_reference := typeof_closed_ref.
+Definition classify_value := typeof_closed_value.
+Definition check_closed_value := closed_value_typing.
+Definition check_source_value := source_value_typing.
+Definition lower_null := lower_source_null.
 
 Definition empty_store_record : store_record := {|
     s_funcs := nil;
@@ -248,10 +258,15 @@ Definition invoke_extern (s: store_record) (ext: extern_value) (args: list value
   match ext with
   | EV_func fi =>
       match lookup_N s.(s_funcs) fi with
-      | Some (FC_func_native (Tf ts1 ts2) _ _) =>
-          if values_typing s args ts1 then
-            Some (v_to_e_list args ++ [::AI_invoke fi])%list
-          else None
+       | Some (FC_func_native (Tf ts1 ts2) inst _) =>
+          match close_function_type inst.(inst_defined_types) N0 (Tf ts1 ts2) with
+          | Some (Closed_ft parameters results) =>
+              if closed_function_view s fi (Closed_ft parameters results) &&
+                  closed_values_typing s args parameters then
+                Some (v_to_e_list args ++ [::AI_invoke fi])%list
+              else None
+          | None => None
+          end
       | _ => None
       end
   | _ => None
@@ -259,18 +274,22 @@ Definition invoke_extern (s: store_record) (ext: extern_value) (args: list value
 
 Lemma invoke_extern_typing s ext args es C :
   invoke_extern s ext args = Some es ->
-  exists results, e_typing s C es (Tf nil results).
+  exists results, e_typing s C es (Closed_ft nil results).
 Proof.
   unfold invoke_extern.
   destruct ext as [fi|a|a|a] => //.
   destruct (lookup_N (s_funcs s) fi) as [cl|] eqn:Hlookup => //.
   destruct cl as [[params results] inst code|ft hf] => //.
-  destruct (@values_typing PH.hfc memory_instance s args params) eqn:Hargs => //.
-  move => [<-]. exists results.
-  eapply et_composition' with (t2s := params).
+  destruct (close_function_type (inst_defined_types inst) N0 (Tf params results))
+    as [[parameters returns]|] eqn:Closed => //.
+  destruct (@closed_function_view PH.hfc memory_instance s fi (Closed_ft parameters returns) &&
+    @closed_values_typing PH.hfc memory_instance s args parameters) eqn:Checked => //.
+  move/andP: Checked => [Function Args].
+  move => [<-]. exists (lift_closed_result_type returns).
+  eapply et_composition' with (t2s := lift_closed_result_type parameters).
   - by apply et_values_typing.
-  - apply ety_invoke.
-    by unfold ext_func_typing; rewrite Hlookup.
+  - exact (@ety_invoke PH.hfc memory_instance s fi C
+      (Closed_ft parameters returns) Function).
 Qed.
 
 Definition wasm_global_get (s: store_record) (ext: extern_value) : option value :=

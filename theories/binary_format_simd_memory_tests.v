@@ -9,7 +9,8 @@ Definition simd_memory_test_context width : t_context :=
   {| tc_types := nil; tc_funcs := nil; tc_tables := nil;
      tc_mems := Build_memory_type (Build_limits 1%N None) width :: nil;
      tc_globals := nil; tc_elems := nil; tc_datas := nil;
-     tc_locals := nil; tc_labels := nil; tc_return := None; tc_refs := nil |}.
+      tc_locals := nil; tc_labels := nil; tc_return := None; tc_refs := nil;
+      tc_defined_types := nil |}.
 
 Definition simd_lane_i32_stack :=
   Build_checker_type (T_vec T_v128 :: T_num T_i32 :: nil) false.

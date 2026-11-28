@@ -26,8 +26,10 @@ Proof.
   unfold module_type_checker.
   destruct (close_and_validate_type_groups nil (module_type_groups m))
     as [[registry names]|] eqn:Closed.
-  - destruct (andb (source_type_identitiesb registry names (List.concat m.(mod_types)) names)
-      (module_source_types_closingb registry names m)) eqn:Source.
+   - destruct (andb
+       (andb (source_type_identitiesb registry names (List.concat m.(mod_types)) names)
+         (module_source_types_closingb registry names m))
+       (module_runtime_types_closedb registry names m)) eqn:Source.
     + assert (Valid : module_source_context_valid m).
       { apply module_source_context_validb_correct.
         unfold module_source_context_validb; now rewrite Closed, Source. }
@@ -53,6 +55,7 @@ Proof.
     as [[registry names]|] eqn:Closed; [|discriminate].
   destruct (andb (source_type_identitiesb registry names (List.concat m.(mod_types)) names)
     (module_source_types_closingb registry names m)) eqn:Source; [|discriminate].
+  destruct (module_runtime_types_closedb registry names m); [|discriminate].
   intro Checked; apply Bool.andb_true_iff in Source.
   destruct Source as [Identity Source].
   exists registry, names; split; [reflexivity|].

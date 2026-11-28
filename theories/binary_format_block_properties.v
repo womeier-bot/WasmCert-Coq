@@ -6,18 +6,10 @@ From Wasm Require Import binary_format_parser binary_format_printer
   leb128 leb128_properties leb128_printer_properties.
 From Wasm Require Import datatypes binary_format_language_properties.
 From Wasm Require Import gc_types gc_binary gc_binary_parser_properties.
+From Wasm Require Export binary_format_source_leaf_properties.
+From Wasm Require Import binary_format_declaration_properties.
 
 Local Notation byte := Byte.byte.
-
-Lemma parse_number_type_sound n :
-  parser_sound (parse_number_type (Toks := SizedList byte) (M := option) (n := n))
-    (fun bs t => bs = binary_of_number_type t :: nil).
-Proof.
-  unfold parse_number_type.
-  do 3 (apply parser_sound_alt; [shelve |]). Unshelve.
-  all: eapply parser_sound_cmap; [apply parser_sound_exact_byte |].
-  all: intros bs b [Bytes _]; subst; reflexivity.
-Qed.
 
 Definition reference_type_encoding bs r :=
   exists abstract,
@@ -37,7 +29,7 @@ Definition source_value_type_encoding bs t :=
   match t with
   | T_num nt => bs = binary_of_number_type nt :: nil
   | T_vec vt => bs = binary_of_vector_type vt :: nil
-  | T_ref r => reference_type_encoding bs r
+  | T_ref r => declaration_reference_encoding bs r
   | T_bot => False
   end.
 
@@ -45,75 +37,7 @@ Lemma parse_value_type_sound n :
   parser_sound (parse_value_type (Toks := SizedList byte) (M := option) (n := n))
     source_value_type_encoding.
 Proof.
-  unfold parse_value_type. apply parser_sound_alt; [|apply parser_sound_alt].
-  - eapply parser_sound_map; [apply parse_number_type_sound |].
-    intros bs t Bytes. exact Bytes.
-  - eapply parser_sound_map with
-      (P := fun bs t => bs = binary_of_vector_type t :: nil).
-    + unfold parse_vector_type.
-      eapply parser_sound_cmap; [apply parser_sound_exact_byte |].
-      intros bs b [Bytes _]; exact Bytes.
-    + intros bs t Bytes. exact Bytes.
-  - eapply parser_sound_map; [apply parse_reference_type_sound |].
-    intros bs t Bytes. exact Bytes.
-Qed.
-
-Definition block_index_encoding bs x :=
-  signed_leb bs (Z.of_N x) /\
-  (x <= 4294967295)%N /\ length bs <= 5.
-
-Theorem parse_block_typeidx_sound n :
-  parser_sound
-    (parse_block_typeidx (Toks := SizedList Byte.byte) (M := option) (n := n))
-    block_index_encoding.
-Proof.
-  unfold parse_block_typeidx.
-  eapply parser_sound_guardM with
-    (P := fun bs z => signed_leb bs z /\ length bs <= 5).
-  - intros m bound input s Run.
-    apply binary_format_parser_properties.assert_sized_option_correct in Run.
-    destruct Run as [Run Width].
-    destruct (parser_sound_extract parse_signed signed_leb parse_signed_sound
-      n m bound input s Run) as [bs [Bytes Encoding]].
-    exists bs; split; [exact Bytes |]. split; [exact Encoding |].
-    pose proof (@Sized.sized _ _ _ input) as Lin.
-    pose proof (@Sized.sized _ _ _ (Success.leftovers s)) as Lout.
-    change (length (input_bytes input) = m) in Lin.
-    change (length (output_bytes s) = Success.size s) in Lout.
-    rewrite Bytes, length_app in Lin.
-    apply N.leb_le in Width; lia.
-  - intros bs z x [Encoding Width] E.
-    destruct (andb (Z.leb 0 z) (Z.leb z 4294967295)) eqn:Range;
-      [|discriminate].
-    apply Bool.andb_true_iff in Range.
-    destruct Range as [Lower Upper].
-    apply Z.leb_le in Lower; apply Z.leb_le in Upper.
-    inversion E; subst x.
-    unfold block_index_encoding. rewrite Z2N.id by assumption.
-    split; [exact Encoding |]. split; [lia |exact Width].
-Qed.
-
-Theorem parse_block_typeidx_complete n :
-  parser_complete
-    (parse_block_typeidx (Toks := SizedList Byte.byte) (M := option) (n := n))
-    block_index_encoding.
-Proof.
-  unfold parse_block_typeidx.
-  eapply parser_complete_guardM with
-    (P := fun bs z => signed_leb bs z /\ length bs <= 5).
-  - apply parser_complete_assert_sized.
-    + eapply parser_complete_weaken.
-      * apply parser_complete_extract; exact parse_signed_complete.
-      * intros bs z [Encoding _]; exact Encoding.
-    + intros bs z [_ Width]. apply N.leb_le; lia.
-  - intros bs x [Encoding [Range Width]].
-    exists (Z.of_N x). split.
-    + auto.
-    + assert (Lower : Z.leb 0 (Z.of_N x) = true)
-        by (apply Z.leb_le; apply N2Z.is_nonneg).
-      assert (Upper : Z.leb (Z.of_N x) 4294967295 = true)
-        by (apply Z.leb_le; lia).
-      now rewrite Lower, Upper, N2Z.id.
+  exact (parse_declaration_value_sound n).
 Qed.
 
 Theorem binary_of_block_index_roundtrip x :
@@ -152,16 +76,6 @@ Proof.
     intros bs x H; exact H.
 Qed.
 
-Lemma signed_nonnegative_disjoint_negative_byte bs z b tail rest :
-  signed_leb bs z -> (0 <= z)%Z ->
-  (64 <= Byte.to_N b < 128)%N ->
-  bs ++ rest = b :: tail -> False.
-Proof.
-  intros E Nonnegative Negative Bytes.
-  inversion E; subst; simpl in Bytes; inversion Bytes; subst;
-    pose proof (N2Z.is_nonneg (Byte.to_N b)); lia.
-Qed.
-
 Lemma abstract_reference_prefix_negative bs reference :
   abstract_reference_prefix bs reference ->
   exists first rest, bs = first :: rest /\ (64 <= Byte.to_N first < 128)%N.
@@ -186,8 +100,9 @@ Proof.
     destruct nt; vm_compute; split; congruence.
   - subst bs. destruct vt. exists Byte.x7b, nil; split; [reflexivity|].
     change (64 <= 123 < 128)%N; lia.
-  - destruct Encoding as [abstract [Encoding _]].
-    now apply abstract_reference_prefix_negative in Encoding.
+   - destruct (declaration_reference_head _ _ Encoding)
+       as [first [rest [Bytes Bounds]]].
+     exists first, rest; split; [exact Bytes|lia].
 Qed.
 
 Theorem parse_block_index_full_complete n :

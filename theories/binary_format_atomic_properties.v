@@ -7,6 +7,7 @@ From Wasm Require Import datatypes binary_format_parser
   binary_format_block_properties binary_format_vector_properties
   leb128_properties.
 From Wasm Require Import gc_types gc_binary_parser_properties.
+From Wasm Require Import binary_format_declaration_properties.
 Local Notation byte := Byte.byte.
 
 Definition index_encoding bs x :=
@@ -25,17 +26,13 @@ Proof.
   inversion E; subst. auto.
 Qed.
 
-Definition heap_type_encoding bs heap :=
-  exists abstract, abstract_heap_prefix bs abstract /\
-    heap = shared_heap_of_abstract abstract.
+Definition heap_type_encoding := declaration_heap_encoding.
 
 Lemma parse_source_heap_sound n :
-  parser_sound (parse_gc_heap_type (Toks := SizedList byte) (M := option) (n := n))
+  parser_sound (parse_source_heap_type (Toks := SizedList byte) (M := option) (n := n))
     heap_type_encoding.
 Proof.
-  unfold parse_gc_heap_type.
-  eapply parser_sound_map; [apply parse_gc_abstract_heap_sound|].
-  intros bs abstract Encoding; exists abstract; auto.
+  exact (parse_declaration_heap_sound n).
 Qed.
 
 Definition single_index_opcodes : list (byte * (N -> basic_instruction)) :=

@@ -7,6 +7,10 @@ From Wasm Require Import datatypes numerics binary_format_parser
   binary_format_numeric_properties binary_format_vector_properties
   binary_format_atomic_properties binary_format_language_properties leb128_properties.
 Local Notation byte := Byte.byte.
+From Wasm Require Export binary_format_source_leaf_properties.
+Definition fixed_instruction_complete :=
+  @binary_format_source_leaf_properties.fixed_instruction_complete.
+Arguments fixed_instruction_complete {A} n opcode be.
 
 Definition i32_instruction_encoding bytes be :=
   exists payload v, bytes = x41 :: payload /\
@@ -123,24 +127,6 @@ Proof.
   - intros bs be [payload [Bytes Facts]].
     exists payload; auto.
 Qed.
-
-Lemma fixed_instruction_complete {A} n opcode (be : A) :
-  parser_complete
-    (Combinators.cmap be
-      (exact_byte (Toks := SizedList byte) (M := option) (n := n) opcode))
-    (fun bytes value => bytes = opcode :: nil /\ value = be).
-Proof.
-  unfold Combinators.cmap.
-  eapply parser_complete_map; [apply parser_complete_exact_byte |].
-  intros bytes value [Bytes Value]; subst.
-  exists opcode; auto.
-Qed.
-
-Ltac numeric_initial :=
-  first [apply exact_byte_initial
-        |apply parser_initial_cmap; numeric_initial
-        |apply parser_initial_rand; numeric_initial
-        |apply parser_initial_map; numeric_initial].
 
 Ltac fixed_numeric_dispatch opcode be :=
   lazymatch goal with

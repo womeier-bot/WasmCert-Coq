@@ -1,7 +1,7 @@
 (** Miscellaneous properties about Wasm operations **)
 
 From Wasm Require Export datatypes_properties operations typing opsem common.
-From Wasm Require Import gc_type_context gc_type_context_properties.
+From Wasm Require Import gc_type_context gc_type_context_properties gc_declaration_typing.
 From mathcomp Require Import ssreflect ssrfun ssrnat ssrbool eqtype seq.
 From Stdlib Require Import Bool Program NArith ZArith Wf_nat.
 
@@ -26,15 +26,15 @@ Proof.
   destruct a, v; simpl; intros Hdecode; try discriminate; reflexivity.
 Qed.
 
-Lemma address_of_value_typing `{BlockUpdateMemory} `{host_function_class} s a v n :
+Lemma address_of_value_typing `{BlockUpdateMemory} `{host_function_class} s names a v n :
   Addressing.address_of_value a v = Some n ->
-  value_typing s (VAL_num v) (Addressing.address_value_type a).
+  value_typing s names (VAL_num v) (Addressing.address_value_type a).
 Proof.
   destruct a, v; simpl; intros Hdecode; try discriminate; reflexivity.
 Qed.
 
-Lemma value_typing_address_exists `{BlockUpdateMemory} `{host_function_class} s a v :
-  value_typing s (VAL_num v) (Addressing.address_value_type a) ->
+Lemma value_typing_address_exists `{BlockUpdateMemory} `{host_function_class} s names a v :
+  value_typing s names (VAL_num v) (Addressing.address_value_type a) ->
   exists n, Addressing.address_of_value a v = Some n.
 Proof.
   destruct a, v; simpl; intros Htyping; try discriminate; eauto.
@@ -354,7 +354,7 @@ Proof.
   split.
   - case v => //=; move => v' <- => //=.
     by case v' => //=.
-  - case e => //=; move => e'. 2,3,4: by move => [<-].
+  - case e => //=; move => e'. 2,3,4,5: by move => [<-].
     case e' => //=; by move => ? [<-] => //.
 Qed.
 
@@ -620,6 +620,13 @@ Proof.
   move => A l i m H1.
   assert (H2 : List.nth_error l i <> None) by rewrite H1 => //.
   by apply List.nth_error_Some in H2.
+Qed.
+
+Lemma lookup_N_Some_length {A} (l : list A) index value :
+  lookup_N l index = Some value ->
+  (N.to_nat index < length l)%coq_nat.
+Proof.
+  rewrite lookup_N_spec. apply nth_error_Some_length.
 Qed.
 
 Lemma nth_error_app_Some {T: Type} (l1 l2 : list T) n x:
@@ -1311,73 +1318,94 @@ Context `{hfc: host_function_class} `{memory: BlockUpdateMemory}.
    They include the producer's name vector and registry expansion, rather
    than equating a source signature with its closed signature. *)
 
-Lemma values_typing_size: forall s vs ts,
-    values_typing s vs ts ->
+Lemma values_typing_size: forall s names vs ts,
+    values_typing s names vs ts ->
     size vs = size ts.
 Proof.
-  move => s vs ts Hvts.
+  move => s names vs ts Hvts.
   by apply all2_size in Hvts.
 Qed.
 
-Lemma values_typing_length: forall s vs ts,
-    values_typing s vs ts ->
+Lemma values_typing_length: forall s names vs ts,
+    values_typing s names vs ts ->
     length vs = length ts.
 Proof.
-  move => s vs ts Hvts.
+  move => s names vs ts Hvts.
   apply all2_size in Hvts.
   by repeat rewrite length_is_size.
 Qed.
 
-Lemma values_typing_cons_impl: forall s v t vs ts,
-    values_typing s (v :: vs) (t :: ts) ->
-    value_typing s v t /\
-    values_typing s vs ts.
+Lemma values_typing_cons_impl: forall s names v t vs ts,
+    values_typing s names (v :: vs) (t :: ts) ->
+    value_typing s names v t /\
+    values_typing s names vs ts.
 Proof.
-  move => s v t vs ts Hvaltype.
+  move => s names v t vs ts Hvaltype.
   simpl in Hvaltype; by remove_bools_options.
 Qed.
 
-Lemma values_typing_cat: forall s vs1 vs2 ts1 ts2,
-    values_typing s vs1 ts1 ->
-    values_typing s vs2 ts2 ->
-    values_typing s (vs1 ++ vs2) (ts1 ++ ts2).
+Lemma values_typing_cat: forall s names vs1 vs2 ts1 ts2,
+    values_typing s names vs1 ts1 ->
+    values_typing s names vs2 ts2 ->
+    values_typing s names (vs1 ++ vs2) (ts1 ++ ts2).
 Proof.
-  move => s vs1 vs2 ts1 ts2.
+  move => s names vs1 vs2 ts1 ts2.
   unfold values_typing.
   intros.
   rewrite all2_cat; first by lias.
   by apply all2_size in H.
 Qed.
 
-Lemma values_typing_rev: forall s vs ts,
-    values_typing s (rev vs) ts ->
-    values_typing s vs (rev ts).
+Lemma values_typing_rev: forall s names vs ts,
+    values_typing s names (rev vs) ts ->
+    values_typing s names vs (rev ts).
 Proof.
-  move => s vs ts Hvt.
+  move => s names vs ts Hvt.
   apply all2_rev in Hvt; by rewrite revK in Hvt.
 Qed.
 
-Lemma default_value_typing: forall s t v,
-    default_val t = Some v ->
-    value_typing s v t.
+Lemma runtime_default_null_typed s expected value :
+  lower_closed_null s.(s_types) expected = Some value ->
+  closed_value_typing s (VAL_ref value) (CV_ref true expected).
 Proof.
-  move => s t v Hval.
-  destruct t as [n|w|[b h]|]; simpl in Hval.
-  - destruct n; inversion Hval; subst; by [].
-  - destruct w; inversion Hval; subst; by [].
-  - destruct b; simpl in Hval; try discriminate.
-    inversion Hval; subst.
-    by unfold value_typing; simpl; rewrite /value_subtyping eq_refl.
+  destruct expected as [heap|[member|id]].
+  - destruct heap; simpl; intro E; try discriminate; inversion E; reflexivity.
   - discriminate.
+  - unfold lower_closed_null.
+    destruct (defined_heap_kind (s_types s) id) as [kind|] eqn:Kind; last discriminate.
+    have Present : defined_type_validb s.(s_types) id = true.
+    { unfold defined_heap_kind, expand_defined_type in Kind.
+      destruct (lookup_defined_type (s_types s) id) eqn:Lookup; last discriminate.
+      by unfold defined_type_validb; rewrite Lookup. }
+    destruct kind; intro E; try discriminate; inversion E; subst value;
+      unfold closed_value_typing, typeof_closed_value, typeof_closed_ref;
+      simpl; rewrite Present; simpl;
+      unfold closed_heap_matchesb; rewrite Kind; reflexivity.
 Qed.
 
-Lemma default_values_typing: forall s ts vs,
-    default_vals ts = Some vs ->
-    values_typing s vs ts.
+Lemma default_value_typing: forall s names t v,
+    runtime_default_val s.(s_types) names t = Some v ->
+    value_typing s names v t.
 Proof.
-  unfold default_vals, values_typing.
+  move => s names t v.
+  unfold runtime_default_val, value_typing.
+  destruct (gc_type_context.close_value_type names 0 t) as [closed|]; last discriminate.
+  destruct closed as [n|w|nullable heap].
+  - destruct n; intro E; inversion E; reflexivity.
+  - destruct w; intro E; inversion E; reflexivity.
+  - destruct nullable; last discriminate.
+    destruct (lower_closed_null (s_types s) heap) as [ref|] eqn:Lowered; last discriminate.
+    intro E; inversion E; subst.
+    exact (runtime_default_null_typed Lowered).
+Qed.
+
+Lemma default_values_typing: forall s names ts vs,
+    runtime_default_vals s.(s_types) names ts = Some vs ->
+    values_typing s names vs ts.
+Proof.
+  unfold runtime_default_vals, values_typing.
   setoid_rewrite <- those_those0.
-  move => s; elim => /=; first by case.
+  move => s names; elim => /=; first by case.
   move => t ts IH vs Hdefaults; destruct vs => //; remove_bools_options => /=.
   by erewrite default_value_typing; eauto.
 Qed.
@@ -1756,7 +1784,8 @@ Lemma table_extension_trans:
 Proof.
   move => x1 x2 x3 Hext1 Hext2.
   destruct x1, x2, x3.
-  unfold table_extension, table_type_extension, limits_extension in *; simpl in *.
+  unfold table_extension, closed_table_type_extension, table_type_extension_gen,
+    limits_extension in *; simpl in *.
   remove_bools_options; simpl in *; subst.
   repeat (apply/andP; split); try by (apply/eqP; congruence).
   all: by lias.
@@ -1811,7 +1840,7 @@ Proof.
   - apply all2_spec; first by apply all2_size in H8.
     move => n t1 t2 Hnth1 Hnth2.
     eapply all2_projection in H8; eauto.
-    unfold table_type_extension, table_agree in *.
+    unfold table_type_extension, table_type_extension_gen, table_agree in *.
     by remove_bools_options; lias.
   - apply all2_spec; first by apply all2_size in H7.
     move => n t1 t2 Hnth1 Hnth2.
@@ -2240,6 +2269,22 @@ Proof.
 Qed.
 
 (** Lookups connecting module instance, store, and typing context *)
+Lemma inst_typing_defined_types s inst C :
+  inst_typing s inst = Some C ->
+  tc_defined_types C = inst_defined_types inst.
+Proof.
+  unfold inst_typing. destruct inst; simpl.
+  by move => Typed; remove_bools_options.
+Qed.
+
+Lemma inst_typing_source_types s inst C :
+  inst_typing s inst = Some C ->
+  tc_types C = inst_types inst.
+Proof.
+  unfold inst_typing. destruct inst; simpl.
+  by move => Typed; remove_bools_options.
+Qed.
+
 Lemma inst_typing_type_lookup: forall s inst C n,
     inst_typing s inst = Some C ->
     lookup_function_type inst.(inst_types) n = lookup_function_type C.(tc_types) n.
@@ -2253,27 +2298,33 @@ Qed.
 Lemma inst_typing_func_lookup: forall s inst C n x,
     inst_typing s inst = Some C ->
     lookup_N inst.(inst_funcs) n = Some x ->
-    exists t, ext_func_typing s x = Some t /\
+    exists t, instance_function_view s inst.(inst_defined_types) x t /\
          lookup_N C.(tc_funcs) n = Some t.
 Proof.
   move => s inst C n x Hit Hnth.
   unfold inst_typing in Hit.
   destruct inst; remove_bools_options; simpl in *.
   lookup_N_to_nth_error.
-  by eapply those_map_lookup in Hoption; eauto.
+  match goal with H : is_true (all2 (instance_function_view _ _) _ _) |- _ =>
+    edestruct (all2_nth_impl H Hnth) as [t [Lookup View]];
+      exists t; split; eauto
+  end.
 Qed.
 
 Lemma inst_typing_table_lookup: forall s inst C n x,
     inst_typing s inst = Some C ->
     lookup_N inst.(inst_tables) n = Some x ->
-    exists t, ext_table_typing s x = Some t /\
+    exists t, instance_table_view s inst.(inst_defined_types) x t /\
          lookup_N C.(tc_tables) n = Some t.
 Proof.
   move => s inst C n x Hit Hnth.
   unfold inst_typing in Hit.
   destruct inst; remove_bools_options; simpl in *.
   lookup_N_to_nth_error.
-  by eapply those_map_lookup in Hoption0; eauto.
+  match goal with H : is_true (all2 (instance_table_view _ _) _ _) |- _ =>
+    edestruct (all2_nth_impl H Hnth) as [t [Lookup View]];
+      exists t; split; eauto
+  end.
 Qed.
   
 Lemma inst_typing_mem_lookup: forall s inst C n x,
@@ -2286,38 +2337,42 @@ Proof.
   unfold inst_typing in Hit.
   destruct inst; remove_bools_options; simpl in *.
   lookup_N_to_nth_error.
-  by eapply those_map_lookup in Hoption1; eauto.
+  by eapply those_map_lookup in Hoption; eauto.
 Qed.
   
 Lemma inst_typing_global_lookup: forall s inst C n x,
     inst_typing s inst = Some C ->
     lookup_N inst.(inst_globals) n = Some x ->
-    exists t, ext_global_typing s x = Some t /\
+    exists t, instance_global_view s inst.(inst_defined_types) x t /\
          lookup_N C.(tc_globals) n = Some t.
 Proof.
   move => s inst C n x Hit Hnth.
   unfold inst_typing in Hit.
   destruct inst; remove_bools_options; simpl in *.
   lookup_N_to_nth_error.
-  by eapply those_map_lookup in Hoption2; eauto.
+  match goal with H : is_true (all2 (instance_global_view _ _) _ _) |- _ =>
+    edestruct (all2_nth_impl H Hnth) as [t [Lookup View]];
+      exists t; split; eauto
+  end.
 Qed.
 
 Lemma inst_typing_elem_lookup: forall s inst C n x,
     inst_typing s inst = Some C ->
     lookup_N inst.(inst_elems) n = Some x ->
     exists t ei, lookup_N (s_elems s) x = Some ei /\
-            eleminst_typing s ei = Some t /\
+            instance_element_view s inst.(inst_defined_types) x t /\
             lookup_N C.(tc_elems) n = Some t.
 Proof.
   move => s inst C n x Hit Hnth.
   unfold inst_typing in Hit.
   destruct inst; remove_bools_options; simpl in *.
   lookup_N_to_nth_error.
-  eapply those_map_lookup in Hoption3; eauto.
-  destruct Hoption3 as [t [Hnthelem Hnthl]].
-  remove_bools_options.
-  lookup_N_to_nth_error.
-  by exists t, e.
+  match goal with H : is_true (all2 (instance_element_view _ _) _ _) |- _ =>
+    edestruct (all2_nth_impl H Hnth) as [t [Lookup View]];
+      destruct (List.nth_error (s_elems s) (N.to_nat x)) as [ei|] eqn:Element;
+      [exists t, ei; repeat split; eauto |
+       unfold instance_element_view in View; rewrite lookup_N_spec Element in View; discriminate]
+  end.
 Qed.
 
 Lemma inst_typing_data_lookup: forall s inst C n x,
@@ -2331,14 +2386,15 @@ Proof.
   unfold inst_typing in Hit.
   destruct inst; remove_bools_options; simpl in *.
   lookup_N_to_nth_error.
-  eapply those_map_lookup in Hoption4; eauto.
-  destruct Hoption4 as [t [Hnthdata Hnthl]].
+  eapply those_map_lookup in Hoption0; eauto.
+  destruct Hoption0 as [t [Hnthdata Hnthl]].
   remove_bools_options.
   lookup_N_to_nth_error.
   by exists t, d.
 Qed.
 
-Lemma inst_typing_expand_eq: forall s inst C C' tb,
+Lemma inst_typing_expand_eq {V R F O : Set}:
+    forall s inst C (C' : t_context_gen V R F O) tb,
     inst_typing s inst = Some C ->
     tc_types C = tc_types C' ->
     expand inst tb = expand_t C' tb.
@@ -2352,45 +2408,52 @@ Qed.
 Lemma inst_typing_func_lookup_inv: forall s inst C n t,
     inst_typing s inst = Some C ->
     lookup_N C.(tc_funcs) n = Some t ->
-    exists x, ext_func_typing s x = Some t /\
+    exists x, instance_function_view s inst.(inst_defined_types) x t /\
          lookup_N inst.(inst_funcs) n = Some x.
 Proof.
   move => s inst C n t Hit Hnth.
   unfold inst_typing in Hit.
   destruct inst; remove_bools_options; simpl in *.
   lookup_N_to_nth_error.
-  eapply those_lookup_inv in Hoption; eauto.
-  apply nth_error_map in Hoption as [a [??]].
-  by exists a.
+  match goal with H : is_true (all2 (instance_function_view _ _) _ _) |- _ =>
+    edestruct (all2_nth_impl' H Hnth) as [x [Lookup View]];
+      exists x; split; eauto
+  end.
 Qed.
 
 Lemma inst_typing_table_lookup_inv: forall s inst C n t,
     inst_typing s inst = Some C ->
     lookup_N C.(tc_tables) n = Some t ->
-    exists x, ext_table_typing s x = Some t /\
+    exists x, instance_table_view s inst.(inst_defined_types) x t /\
          lookup_N inst.(inst_tables) n = Some x.
 Proof.
   move => s inst C n t Hit Hnth.
   unfold inst_typing in Hit.
   destruct inst; remove_bools_options; simpl in *.
   lookup_N_to_nth_error.
-  eapply those_lookup_inv in Hoption0; eauto.
-  apply nth_error_map in Hoption0 as [a [??]].
-  by exists a.
+  match goal with H : is_true (all2 (instance_table_view _ _) _ _) |- _ =>
+    edestruct (all2_nth_impl' H Hnth) as [x [Lookup View]];
+      exists x; split; eauto
+  end.
 Qed.
 
 Lemma stab_type_context s inst C x tt tab :
   inst_typing s inst = Some C ->
   lookup_N C.(tc_tables) x = Some tt ->
   stab s inst x = Some tab ->
-  tab.(tableinst_type) = tt.
+  tab.(tableinst_type).(tt_address_type) = tt.(tt_address_type).
 Proof.
   move => Hinst Hlookup Htab.
   destruct (inst_typing_table_lookup_inv Hinst Hlookup) as [a [Htype Hindex]].
   unfold stab in Htab. rewrite Hindex in Htab.
-  unfold ext_table_typing in Htype.
+  unfold instance_table_view, ext_table_typing in Htype.
   destruct (lookup_N (s_tables s) a) eqn:Hdata => //.
-  inversion Htab; inversion Htype. congruence.
+  inversion Htab; subst.
+  unfold close_table_type in Htype.
+  destruct (close_reference_type (inst_defined_types inst) (tt_elem_type tt));
+    simpl in Htype; last discriminate.
+  repeat (move/andP: Htype => [Htype _]).
+  exact (elimT eqP Htype).
 Qed.
 
 Lemma inst_typing_mem_lookup_inv: forall s inst C n t,
@@ -2403,8 +2466,8 @@ Proof.
   unfold inst_typing in Hit.
   destruct inst; remove_bools_options; simpl in *.
   lookup_N_to_nth_error.
-  eapply those_lookup_inv in Hoption1; eauto.
-  apply nth_error_map in Hoption1 as [a [??]].
+  eapply those_lookup_inv in Hoption; eauto.
+  apply nth_error_map in Hoption as [a [??]].
   by exists a.
 Qed.
 
@@ -2425,16 +2488,17 @@ Qed.
 Lemma inst_typing_global_lookup_inv: forall s inst C n t,
     inst_typing s inst = Some C ->
     lookup_N C.(tc_globals) n = Some t ->
-    exists x, ext_global_typing s x = Some t /\
+    exists x, instance_global_view s inst.(inst_defined_types) x t /\
          lookup_N inst.(inst_globals) n = Some x.
 Proof.
   move => s inst C n t Hit Hnth.
   unfold inst_typing in Hit.
   destruct inst; remove_bools_options; simpl in *.
   lookup_N_to_nth_error.
-  eapply those_lookup_inv in Hoption2; eauto.
-  apply nth_error_map in Hoption2 as [a [??]].
-  by exists a.
+  match goal with H : is_true (all2 (instance_global_view _ _) _ _) |- _ =>
+    edestruct (all2_nth_impl' H Hnth) as [x [Lookup View]];
+      exists x; split; eauto
+  end.
 Qed.
 
 Lemma inst_typing_elem_lookup_inv: forall s inst C n t,
@@ -2442,16 +2506,18 @@ Lemma inst_typing_elem_lookup_inv: forall s inst C n t,
     lookup_N C.(tc_elems) n = Some t ->
     exists a ei, lookup_N inst.(inst_elems) n = Some a /\
            lookup_N s.(s_elems) a = Some ei /\
-           eleminst_typing s ei = Some t.
+           instance_element_view s inst.(inst_defined_types) a t.
 Proof.
   move => s inst C n t Hit Hnth.
   unfold inst_typing in Hit.
   destruct inst; remove_bools_options; simpl in *.
   lookup_N_to_nth_error.
-  eapply those_lookup_inv in Hoption3; eauto.
-  apply nth_error_map in Hoption3 as [a [??]].
-  remove_bools_options.
-  by exists a, e.
+  match goal with H : is_true (all2 (instance_element_view _ _) _ _) |- _ =>
+    edestruct (all2_nth_impl' H Hnth) as [a [Lookup View]];
+      destruct (List.nth_error (s_elems s) (N.to_nat a)) as [ei|] eqn:Element;
+      [exists a, ei; lookup_N_to_nth_error; repeat split; eauto |
+       unfold instance_element_view in View; rewrite lookup_N_spec Element in View; discriminate]
+  end.
 Qed.
   
 Lemma inst_typing_data_lookup_inv: forall s inst C n t,
@@ -2465,8 +2531,8 @@ Proof.
   unfold inst_typing in Hit.
   destruct inst; remove_bools_options; simpl in *.
   lookup_N_to_nth_error.
-  eapply those_lookup_inv in Hoption4; eauto.
-  apply nth_error_map in Hoption4 as [a [??]].
+  eapply those_lookup_inv in Hoption0; eauto.
+  apply nth_error_map in Hoption0 as [a [??]].
   remove_bools_options.
   by exists a, d.
 Qed.
@@ -2766,7 +2832,7 @@ Proof.
     by apply Hcontra in Heq.
   - specialize (split_vals_nconst Hsplit) as Hnconst.
     apply split_vals_inv in Hsplit as ->.
-    destruct e as [ | | | | | | j lvs les | |].
+    destruct e as [ | | | | | | j lvs les | | |].
     7: {
       destruct (Hrec (fun n => fe (S n)) les) as [IH | IH] => /=.
       (* measure *)

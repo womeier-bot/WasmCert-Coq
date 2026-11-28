@@ -6,8 +6,7 @@ From Wasm Require Import datatypes gc_types gc_binary
   binary_format_parser binary_format_printer
   binary_format_parser_properties binary_parser_combinator_properties
   binary_parser_lookahead_properties binary_format_language_properties
-  binary_format_block_properties binary_format_type_properties
-  binary_format_numeric_complete
+  binary_format_source_leaf_properties
   binary_format_section_properties
   binary_format_vector_properties gc_binary_parser_properties leb128 leb128_properties
   leb128_printer_properties.

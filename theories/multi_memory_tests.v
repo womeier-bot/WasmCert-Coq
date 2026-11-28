@@ -8,7 +8,7 @@ Definition multi_memory_context : t_context :=
   Build_t_context nil nil nil
     (memory_type32 {| lim_min := 0%N; lim_max := Some 1%N |} ::
      memory_type32 {| lim_min := 1%N; lim_max := Some 2%N |} :: nil)
-    nil nil nil nil nil None nil.
+    nil nil nil nil nil None nil nil.
 
 Lemma size_second_memory_valid :
   b_e_type_checker multi_memory_context (BI_memory_size 1%N :: nil)
