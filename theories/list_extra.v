@@ -3,7 +3,7 @@
 
 Set Implicit Arguments.
 
-From Stdlib Require Import List.
+From Stdlib Require Import List PeanoNat Lia.
 From ExtLib Require Import Structures.Monad.
 
 (** Given list of option types, check that all options are [Some]
@@ -106,6 +106,56 @@ Fixpoint mapi_aux {A B} (acc : nat * list B) (f : nat -> A -> B) (xs : list A) :
 Definition mapi {A B} (f : nat -> A -> B) (xs : list A) : list B :=
   mapi_aux (0, nil) f xs.
 
+Local Lemma mapi_aux_acc_snoc {A B} xs idx acc y (f : nat -> A -> B) :
+  mapi_aux (idx, acc ++ y :: nil) f xs =
+  y :: mapi_aux (idx, acc) f xs.
+Proof.
+  revert idx acc. induction xs; intros; simpl.
+  - rewrite rev_app_distr. reflexivity.
+  - exact (IHxs (idx + 1) (f idx a :: acc)).
+Qed.
+
+Local Lemma mapi_aux_nth_error {A B} xs i (f : nat -> A -> B) idx :
+  nth_error (mapi_aux (idx, nil) f xs) i =
+  option_map (f (idx + i)) (nth_error xs i).
+Proof.
+  revert idx i. induction xs as [|x xs IH]; intros idx i.
+  - destruct i; reflexivity.
+  - simpl.
+    pose proof (mapi_aux_acc_snoc xs (idx + 1) nil (f idx x) f) as Hacc.
+    simpl in Hacc. rewrite Hacc.
+    destruct i; simpl.
+    + now rewrite Nat.add_0_r.
+    + rewrite IH. replace (idx + 1 + i) with (idx + S i) by lia.
+      reflexivity.
+Qed.
+
+(** Lookup, including the out-of-bounds case, without exposing the accumulator. *)
+Lemma nth_error_mapi {A B} (f : nat -> A -> B) xs i :
+  nth_error (mapi f xs) i = option_map (f i) (nth_error xs i).
+Proof. apply mapi_aux_nth_error. Qed.
+
+Lemma mapi_nth_error {A B} xs i x (f : nat -> A -> B) :
+  nth_error xs i = Some x ->
+  nth_error (mapi f xs) i = Some (f i x).
+Proof. intro H. rewrite nth_error_mapi, H. reflexivity. Qed.
+
+Lemma mapi_nth_error_None {A B} xs i (f : nat -> A -> B) :
+  nth_error xs i = None -> nth_error (mapi f xs) i = None.
+Proof. intro H. rewrite nth_error_mapi, H. reflexivity. Qed.
+
+Local Lemma mapi_aux_length {A B} xs idx acc (f : nat -> A -> B) :
+  length (mapi_aux (idx, acc) f xs) = length xs + length acc.
+Proof.
+  revert idx acc. induction xs; intros; simpl.
+  - apply length_rev.
+  - rewrite IHxs. simpl. lia.
+Qed.
+
+Lemma mapi_length {A B} (f : nat -> A -> B) xs :
+  length (mapi f xs) = length xs.
+Proof. unfold mapi. rewrite mapi_aux_length. simpl. lia. Qed.
+
 Definition fold_lefti {A B} (f : nat -> A -> B -> A) (xs : list B) (acc0 : A) : A :=
   let '(_, acc_end) :=
     List.fold_left
@@ -148,4 +198,3 @@ Definition bind_list {A B} (f : A -> m B) :=
   bind_list_aux f nil.
 
 End Monad.
-

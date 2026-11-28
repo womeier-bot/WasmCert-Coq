@@ -1,0 +1,4 @@
+(coq.theory
+ (name WasmHelpersTests)
+ (theories Wasm)
+ (flags -w "-notation-overridden,-hiding-delimiting-key"))
