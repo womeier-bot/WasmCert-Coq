@@ -228,7 +228,7 @@ Proof. reflexivity. Qed.
 End HostMetadata.
 
 Definition table_global_context (gt : global_type) : t_context :=
-  Build_t_context [] [] [] [] [gt] [] [] [] [] None [] [].
+  Build_t_context [] [] [] [] [gt] [] [] [] [] None [] [] [].
 
 Definition table_from_global (i : globalidx) : module_table :=
   Build_module_table

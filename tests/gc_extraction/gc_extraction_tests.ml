@@ -493,6 +493,47 @@ let () =
   check "indexed tail invocation executes after removing the defining source frame"
     (run_tail 1000 (Runtime.interp_cfg_of_wasm
       (tail_store, (Runtime.empty_frame, invocation))) BigZ.zero);
+  let call_origin, call_origin_instance = instantiate Runtime.empty_store_record
+    { blank with mod_types = function_groups [Tf ([], [T_num T_i32])];
+      mod_funcs = [{ (func 0) with modfunc_body =
+        [BI_const_num (VAL_int32 (i32 (BigZ.of_int 42))) ] }] } in
+  let call_payload = VAL_ref (VAL_ref_func (List.hd call_origin_instance.inst_funcs)) in
+  check "native context retains the declared source type slot"
+    (call_origin_instance.inst_context.tc_func_type_indices = [BigZ.zero]);
+  List.iter (fun tail ->
+    let caller = { blank with
+      mod_types = function_groups [Tf ([], [T_num T_i64]); Tf ([], [T_num T_i32]);
+        Tf ([indexed true 1], [T_num T_i32])];
+      mod_funcs = [{ (func 2) with modfunc_body =
+        [BI_local_get BigZ.zero;
+         (if tail then BI_return_call_ref BigZ.one else BI_call_ref BigZ.one)] }] } in
+    let store, instance = instantiate call_origin caller in
+    check "caller context retains its own source declaration slot, not a runtime ID"
+      (instance.inst_context.tc_func_type_indices = [BigZ.of_int 2]);
+    check "reference-call operand closes to producer identity despite different local index"
+      (List.nth instance.inst_defined_types 1 =
+       List.hd call_origin_instance.inst_defined_types);
+    let code = match Runtime.invoke_extern store
+        (EV_func (List.hd instance.inst_funcs)) [call_payload] with
+      | Some code -> code
+      | None -> failwith "positive indexed reference-call invocation rejected"
+    in
+    let rec run fuel cfg depth =
+      if fuel = 0 then failwith "positive indexed reference call did not terminate";
+      match Runtime.run_one_step (Obj.magic ()) cfg depth with
+      | RSC_normal (_, next, next_depth) -> run (fuel - 1) next next_depth
+      | RSC_value (_, _, [VAL_num (VAL_int32 result)]) ->
+          BigZ.equal (Wasm_int.Int32.unsigned result) (BigZ.of_int 42)
+      | _ -> failwith "positive indexed reference call execution failed"
+    in
+    check (if tail then "positive canonical return_call_ref returns 42"
+           else "positive canonical call_ref returns 42")
+      (run 1000 (Runtime.interp_cfg_of_wasm
+        (store, (Runtime.empty_frame, code))) BigZ.zero);
+    check "reference-call exported invocation rejects unrelated canonical function identity"
+      (Runtime.invoke_extern store (EV_func (List.hd instance.inst_funcs))
+         [VAL_ref (VAL_ref_func (List.hd instance.inst_funcs))] = None))
+    [false; true];
   check "closed runtime classifier retains native canonical identity"
     (Runtime.classify_value s2 function_reference =
       Some (CV_ref (false, CH_defined (CT_def (id 0 0)))));

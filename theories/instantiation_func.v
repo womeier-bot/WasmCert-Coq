@@ -94,7 +94,8 @@ Definition module_func_type_checker (c : t_context) (m : module_func) : bool :=
       tc_labels := tm :: c.(tc_labels);
       tc_return := Some tm;
       tc_refs := c.(tc_refs);
-      tc_defined_types := c.(tc_defined_types)
+      tc_defined_types := c.(tc_defined_types);
+      tc_func_type_indices := c.(tc_func_type_indices)
     |} in
     type_checker.b_e_type_checker c' b_es (Tf [::] tm) && (default_vals t_locs != None)
   end.
@@ -204,7 +205,8 @@ Definition module_components_type_checker (m : module) : option ((list extern_ty
       tc_labels := nil;
       tc_return := None;
       tc_refs := xs;
-      tc_defined_types := nil
+      tc_defined_types := nil;
+      tc_func_type_indices := module_function_type_indices m
             |} in
     let c' := {|
       tc_types := tfs;
@@ -218,7 +220,8 @@ Definition module_components_type_checker (m : module) : option ((list extern_ty
       tc_labels := nil;
       tc_return := None;
       tc_refs := c.(tc_refs);
-      tc_defined_types := c.(tc_defined_types)
+      tc_defined_types := c.(tc_defined_types);
+      tc_func_type_indices := c.(tc_func_type_indices)
     |} in
     if seq.all source_subtype_valid tfs &&
        seq.all (module_func_type_checker c) fs &&
@@ -426,7 +429,7 @@ Definition module_init_frame (s : store_record) (m : module) (v_imps : list exte
       nil nil (ext_globals v_imps) nil nil nil typeids
       (Build_t_context (List.concat m.(mod_types)) source.(tc_funcs) nil nil
         (take (length (ext_globals v_imps)) source.(tc_globals))
-        nil nil nil nil None source.(tc_refs) typeids)).
+        nil nil nil nil None source.(tc_refs) typeids source.(tc_func_type_indices))).
 
 (* Use a monad for error reporting at some point? *)
 Definition interp_instantiate (hs: host_state) (s : store_record) (m : module) (v_imps : list extern_value) : option (host_state * store_record * frame * list basic_instruction) * string :=

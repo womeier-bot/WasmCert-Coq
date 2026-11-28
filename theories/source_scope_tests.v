@@ -6,7 +6,7 @@ Import ListNotations.
 Definition scope_function : source_subtype := Sub_type true [] (Comp_func (Tf [] [])).
 Definition scope_struct : source_subtype := Sub_type true [] (Comp_struct []).
 Definition scope_context types : t_context :=
-  Build_t_context types [] [] [] [] [] [] [] [] None [] [].
+  Build_t_context types [] [] [] [] [] [] [] [] None [] [] [].
 Definition scope_table index width :=
   Build_module_table
     (Build_table_type (Build_limits 0%N None) (Ref_type true (HT_type index)) width) None.

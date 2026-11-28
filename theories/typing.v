@@ -200,7 +200,7 @@ Definition upd_local_label_return {V R F O : Set} (C : t_context_gen V R F O)
     lab
     ret
     (tc_refs C)
-    (tc_defined_types C).
+    (tc_defined_types C) (tc_func_type_indices C).
 
 Definition upd_refs {V R F O : Set} (C : t_context_gen V R F O) refs :=
 {|
@@ -215,7 +215,8 @@ Definition upd_refs {V R F O : Set} (C : t_context_gen V R F O) refs :=
   tc_labels := tc_labels C;
   tc_return := tc_return C;
   tc_refs := refs;
-  tc_defined_types := C.(tc_defined_types)
+  tc_defined_types := C.(tc_defined_types);
+  tc_func_type_indices := C.(tc_func_type_indices)
 |}.
 
 Definition upd_local {V R F O : Set} (C : t_context_gen V R F O) loc :=
@@ -511,6 +512,16 @@ Inductive be_typing : t_context -> seq basic_instruction -> instr_type -> Prop :
 | bet_i31_get : forall C signed nullable,
   be_typing C [::BI_i31_get signed]
     (Tf [::T_ref (Ref_type nullable HT_i31)] [::T_num T_i32])
+| bet_call_ref : forall C x inputs outputs,
+  lookup_function_type C.(tc_types) x = Some (Tf inputs outputs) ->
+  be_typing C [::BI_call_ref x]
+    (Tf (inputs ++ [::T_ref (Ref_type true (HT_type x))]) outputs)
+| bet_return_call_ref : forall C x inputs outputs before after returns,
+  lookup_function_type C.(tc_types) x = Some (Tf inputs outputs) ->
+  C.(tc_return) = Some returns ->
+  outputs <ts: returns ->
+  be_typing C [::BI_return_call_ref x]
+    (Tf (before ++ inputs ++ [::T_ref (Ref_type true (HT_type x))]) after)
 .
 
 Definition expr_typing (C: t_context) (bes: list basic_instruction) (ts: result_type) : Prop :=
@@ -651,6 +662,13 @@ Definition instance_element_view s names address source : bool :=
   | _, _ => false
   end.
 
+Definition instance_function_index_view s names address index : bool :=
+  match lookup_func_defined_type s address, lookup_N names index with
+  | Some actual, Some expected =>
+      gc_type_context.defined_type_matches s.(s_types) actual expected
+  | _, _ => false
+  end.
+
 Definition inst_typing (s : store_record) (inst : moduleinst) : option t_context :=
   let source := inst.(inst_context) in
   let names := inst.(inst_defined_types) in
@@ -659,7 +677,9 @@ Definition inst_typing (s : store_record) (inst : moduleinst) : option t_context
       all2 (instance_function_view s names) inst.(inst_funcs) source.(tc_funcs) &&
       all2 (instance_table_view s names) inst.(inst_tables) source.(tc_tables) &&
       all2 (instance_global_view s names) inst.(inst_globals) source.(tc_globals) &&
-      all2 (instance_element_view s names) inst.(inst_elems) source.(tc_elems)
+      all2 (instance_element_view s names) inst.(inst_elems) source.(tc_elems) &&
+      all2 (instance_function_index_view s names) inst.(inst_funcs)
+        source.(tc_func_type_indices)
   then
     match those (map (ext_mem_typing s) inst.(inst_mems)),
           those (map (fun a => match lookup_N s.(s_datas) a with
@@ -668,7 +688,7 @@ Definition inst_typing (s : store_record) (inst : moduleinst) : option t_context
     | Some memories, Some datas =>
         Some (Build_t_context inst.(inst_types) source.(tc_funcs) source.(tc_tables)
           memories source.(tc_globals) source.(tc_elems) datas
-          nil nil None (iota_N 0 (length inst.(inst_funcs))) names)
+          nil nil None (iota_N 0 (length inst.(inst_funcs))) names source.(tc_func_type_indices))
     | _, _ => None
     end
   else None.
@@ -745,7 +765,7 @@ Definition close_t_context (C : t_context) : option closed_t_context :=
   | Some funcs, Some tables, Some globals, Some elems,
     Some locals, Some labels, Some ret =>
       Some (Build_t_context C.(tc_types) funcs tables C.(tc_mems)
-        globals elems C.(tc_datas) locals labels ret C.(tc_refs) names)
+        globals elems C.(tc_datas) locals labels ret C.(tc_refs) names C.(tc_func_type_indices))
   | _, _, _, _, _, _, _ => None
   end.
 
@@ -933,9 +953,10 @@ Inductive e_typing : store_record -> closed_t_context -> seq administrative_inst
   closed_function_view s a tf ->
   e_typing s C [::AI_invoke a] (lift_closed_function_type tf)
 (* The soundness section of the tail call proposal doesn't contain a rule for return_invoke; this typing rule is a placeholder and will be decided later. *)
-| ety_return_invoke : forall s (a: funcaddr) C ts1 ts2 ts3 ts4,
+| ety_return_invoke : forall s (a: funcaddr) C ts1 ts2 ts3 ts4 returns,
   closed_function_view s a (Closed_ft ts1 ts2) ->
-  C.(tc_return) = Some (lift_closed_result_type ts2) ->
+  C.(tc_return) = Some returns ->
+  closed_stack_results_subtyping s.(s_types) (lift_closed_result_type ts2) returns ->
   e_typing s C [::AI_return_invoke a] (Closed_ft (ts3 ++ lift_closed_result_type ts1) ts4)
 | ety_label : forall s C e0s es ts t2s n,
   e_typing s C e0s (Closed_ft ts t2s) ->

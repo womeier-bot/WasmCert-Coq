@@ -23,7 +23,7 @@ Definition relimit_context {V R F O} (C : t_context_gen V R F O)
   Build_t_context C.(tc_types) C.(tc_funcs)
     (relimit_tables C.(tc_tables) limits) memories C.(tc_globals)
     C.(tc_elems) C.(tc_datas) C.(tc_locals) C.(tc_labels) C.(tc_return)
-    C.(tc_refs) C.(tc_defined_types).
+    C.(tc_refs) C.(tc_defined_types) C.(tc_func_type_indices).
 
 Definition closed_context_agree (C C' : closed_t_context) : Prop :=
   exists limits memories,

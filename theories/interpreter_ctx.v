@@ -6,6 +6,7 @@ From mathcomp Require Import ssreflect ssrfun ssrnat ssrbool eqtype seq.
 From Wasm Require Export operations host.
 From Wasm Require Import gc_runtime_type_properties closed_typing_properties
   gc_declaration_typing_properties closed_source_translation closed_operand_properties.
+From Wasm Require Import function_reference_call_properties.
 
 (* see common.v *)
 Set SsrOldRewriteGoalsOrder.
@@ -440,8 +441,9 @@ Proof.
       have Nonempty : rcons ccs' cc0 != nil by destruct ccs'.
       specialize (Hretcons Nonempty).
       injection Hretcons as Arity.
-      rewrite lift_closed_result_length in Arity.
-      by rewrite -Results.
+      apply List.Forall2_length in Hconjr.
+      rewrite lift_closed_result_length in Hconjr.
+      by rewrite -Results Hconjr Arity.
   (* None *)
   - resolve_invalid_typing.
     unfold closed_function_view, lookup_func_defined_type in Hconjl0.
@@ -2142,8 +2144,8 @@ the condition that all values should live in the operand stack. *)
         by apply r_simple, rs_ref_as_non_null.
 
     (* AI_basic (BI_call_ref x) *)
-    - destruct vs0 as [|v vs0]; first by resolve_invalid_typing.
-      destruct v as [v|v|v]; [by resolve_invalid_typing | by resolve_invalid_typing |].
+    - destruct vs0 as [|v vs0]; first by no_args.
+      assert_value_ref v.
       destruct v as [h|a|a|n].
       + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some AI_trap), d>> => //.
         resolve_reduce_ctx vs0 es0.
@@ -2151,12 +2153,22 @@ the condition that all values should live in the operand stack. *)
       + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some (AI_invoke a)), d>> => //.
         resolve_reduce_ctx vs0 es0.
         by apply r_call_ref.
-       + by resolve_invalid_typing.
-       + by resolve_invalid_typing.
+       + resolve_invalid_typing.
+         unfold interpret_operand_results in Htisub.
+         rewrite List.map_app /= in Htisub.
+         destruct (reference_call_stack_kind _ _ _ _ _ _ _ _ _
+           Hstype Hvstype Htisub) as [[heap Impossible]|[address Impossible]];
+           discriminate.
+       + resolve_invalid_typing.
+         unfold interpret_operand_results in Htisub.
+         rewrite List.map_app /= in Htisub.
+         destruct (reference_call_stack_kind _ _ _ _ _ _ _ _ _
+           Hstype Hvstype Htisub) as [[heap Impossible]|[address Impossible]];
+           discriminate.
 
     (* AI_basic (BI_return_call_ref x) *)
-    - destruct vs0 as [|v vs0]; first by resolve_invalid_typing.
-      destruct v as [v|v|v]; [by resolve_invalid_typing | by resolve_invalid_typing |].
+    - destruct vs0 as [|v vs0]; first by no_args.
+      assert_value_ref v.
       destruct v as [h|a|a|n].
       + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some AI_trap), d>> => //.
         resolve_reduce_ctx vs0 es0.
@@ -2164,8 +2176,18 @@ the condition that all values should live in the operand stack. *)
       + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some (AI_return_invoke a)), d>> => //.
         resolve_reduce_ctx vs0 es0.
         by apply r_return_call_ref.
-       + by resolve_invalid_typing.
-       + by resolve_invalid_typing.
+       + resolve_invalid_typing.
+         unfold interpret_operand_results in Htisub.
+         rewrite !List.map_app List.app_assoc /= in Htisub.
+         destruct (reference_call_stack_kind _ _ _ _ _ _ _ _ _
+           Hstype Hvstype Htisub) as [[heap Impossible]|[address Impossible]];
+           discriminate.
+       + resolve_invalid_typing.
+         unfold interpret_operand_results in Htisub.
+         rewrite !List.map_app List.app_assoc /= in Htisub.
+         destruct (reference_call_stack_kind _ _ _ _ _ _ _ _ _
+           Hstype Hvstype Htisub) as [[heap Impossible]|[address Impossible]];
+           discriminate.
 
     (* AI_basic (BI_br_on_non_null x) *)
     - destruct vs0 as [|v vs0]; first by no_args.

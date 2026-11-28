@@ -10,6 +10,7 @@ From Wasm Require Import closed_source_translation.
 From Wasm Require Import closed_context_properties.
 From Wasm Require Import closed_bulk_properties.
 From Wasm Require Import closed_operand_properties.
+From Wasm Require Import function_reference_call_properties.
 From mathcomp Require Import ssreflect ssrfun ssrnat ssrbool eqtype seq.
 From Stdlib Require Import Program.Equality ZArith Lia.
 
@@ -809,8 +810,21 @@ Proof.
       i.(inst_elems) i.(inst_context).(tc_elems).
   { eapply all2_predicate_extension with (old := instance_element_view s i.(inst_defined_types));
       eauto using instance_element_view_extension. }
+  have Indices : all2 (instance_function_index_view s i.(inst_defined_types))
+      i.(inst_funcs) i.(inst_context).(tc_func_type_indices).
+  { unfold inst_typing in HIT. by remove_bools_options. }
+  have Indices' : all2 (instance_function_index_view s' i.(inst_defined_types))
+      i.(inst_funcs) i.(inst_context).(tc_func_type_indices).
+  { eapply all2_predicate_extension; last exact Indices.
+    move => address index View.
+    unfold instance_function_index_view in *.
+    destruct (lookup_func_defined_type s address) as [actual|] eqn:Actual;
+      last discriminate.
+    destruct (lookup_N (inst_defined_types i) index) as [expected|]; last discriminate.
+    rewrite (store_extension_native_function_identity _ _ _ _ HST Actual) Hregistry.
+    by apply defined_matches_prefix. }
   unfold inst_typing in HIT |- *.
-  rewrite Hvalid Hnew Functions' Tables' Globals' Elements' /=.
+  rewrite Hvalid Hnew Functions' Tables' Globals' Elements' Indices' /=.
   remove_bools_options.
   (* Memories *)
   eapply those_map_impl with (g := ext_mem_typing s') (r := memory_type_extension) in Hoption; last first.
@@ -1260,9 +1274,11 @@ Proof.
     eapply ety_invoke; eauto => //.
     by eapply closed_function_view_extension; eauto.
   (* return_invoke *)
-  - move => s a C ts1 ts2 ts3 ts4 Hextfunc Hret s' HST1 HST2 Hext.
+  - move => s a C ts1 ts2 ts3 ts4 returns Hextfunc Hret Covariance s' HST1 HST2 Hext.
     eapply ety_return_invoke; eauto.
-    by eapply closed_function_view_extension; eauto.
+    + by eapply closed_function_view_extension; eauto.
+    + destruct (store_extension_type_groups Hext) as [suffix Prefix].
+      rewrite Prefix. by apply closed_results_subtyping_prefix.
   (* Label *)
   - move=> s C es es' t1s t2s n HType1 IHHType1 HType2 IHHType2 E s' HST1 HST2 Hext.
     by eapply ety_label => //; eauto.
@@ -2781,6 +2797,7 @@ Proof.
       rewrite -(inst_typing_defined_types HIT1). exact Actual.
     + have Return := closing_context_return_values _ _ HSourceContext.
       rewrite Hconjr0 /= Outputs in Return. exact Return.
+    + apply closed_stack_results_refl.
   - (* Return_call_indirect *)
     apply r_return_call_indirect_invert in HReduce.
     destruct HReduce as [cl [i [index [tab
@@ -2813,6 +2830,7 @@ Proof.
       rewrite Names in Closed. exact Closed.
     + have Return := closing_context_return_values _ _ HSourceContext.
       rewrite Hconjr0 /= Outputs in Return. exact Return.
+    + apply closed_stack_results_refl.
   - (* Invoke native *)
     destruct extr as [ts1' ts2'].
     destruct (closed_native_entry _ _ _ _ _ _ HST1 H)
@@ -2931,7 +2949,7 @@ Proof.
     eapply lfilled_es_type_exists in Hetype; eauto.
     destruct Hetype as [labs [ts1 [ts2 Hetype]]].
     invert_e_typing.
-    injection Hconjr1 as Return. subst extr0.
+    injection Hconjl3 as <-.
     destruct (closed_function_view_arities _ _ _ _ _ _ _ HST1 H H0 Hconjl0)
       as [ArgsLength ResultsLength].
     have ValuesLength := closed_values_length s vs0 ts_values H2_values.
@@ -2954,7 +2972,8 @@ Proof.
       by rewrite -lift_values_typing. }
     eapply ety_subtyping.
     + eapply closed_stack_composition; [apply et_values_typing; exact Values|exact Hconjl0].
-    + exists extr5, extr6, extr7, extr8. repeat split => //.
+    + exists extr6, extr7, extr8, extr9. repeat split => //.
+      eapply closed_stack_results_trans; first exact Hconjr.
       by eapply closed_stack_results_trans; eauto.
   - (* Local_get *)
     destruct (close_context_local_lookup HSourceContext Hconjr)
@@ -3397,6 +3416,67 @@ Proof.
     + exact (proj1 HST2).
     + rewrite Prefix. by apply closed_results_subtyping_prefix.
     + by rewrite length_is_size.
+  - (* Indexed reference calls use the statically closed expected declaration. *)
+    destruct (caller_function_reference_type _ _ _ _ _ _ _ _ _ _ _
+      HIT1 Hclose1 HSourceContext Hconjr)
+      as [id [inputs [outputs [Reference [Signature Expanded]]]]].
+    have Interpreted := interpret_closed_signature _ _ _ Signature.
+    cbn [interpret_instr_type lift_closed_function_type] in Interpreted.
+    injection Interpreted as Inputs Outputs.
+    fold_closed_subtyping.
+    unfold interpret_operand_results in Htisub.
+    rewrite List.map_app /= in Htisub.
+    have Operand := close_concrete_operand _ _ _ Reference.
+    have ValueType : interpret_operand_type (tc_defined_types SourceContext)
+        (T_ref (Ref_type true (HT_type x))) =
+        CO_value (CV_ref true (CH_defined (CT_def id))).
+    { by rewrite /interpret_operand_type Operand. }
+    rewrite ValueType in Htisub.
+    have Value : closed_value_typing s (VAL_ref (VAL_ref_func a))
+        (CV_ref true (CH_defined (CT_def id))).
+    { eapply reference_call_operand_typing; eauto. }
+    have View := closed_function_operand_view _ _ _ _ _ HST1 Value Expanded.
+    have Principal := closed_instr_compose_suffix _ _ _ _ _ _ _ _ _
+      Htisub0 Htisub (Logic.eq_refl _).
+    unfold interpret_operand_results in Inputs, Outputs.
+    rewrite List.app_nil_r Inputs Outputs in Principal.
+    eapply ety_subtyping; last exact Principal.
+    by apply ety_invoke with (tf := Closed_ft inputs outputs).
+  - (* Tail reference calls retain result covariance. *)
+    destruct (caller_function_reference_type _ _ _ _ _ _ _ _ _ _ _
+      HIT1 Hclose1 HSourceContext Hconjl0)
+      as [id [inputs [outputs [Reference [Signature Expanded]]]]].
+    have Interpreted := interpret_closed_signature _ _ _ Signature.
+    cbn [interpret_instr_type lift_closed_function_type] in Interpreted.
+    injection Interpreted as Inputs Outputs.
+    fold_closed_subtyping.
+    unfold interpret_operand_results in Htisub.
+    rewrite !List.map_app List.app_assoc /= in Htisub.
+    have Operand := close_concrete_operand _ _ _ Reference.
+    have ValueType : interpret_operand_type (tc_defined_types SourceContext)
+        (T_ref (Ref_type true (HT_type x))) =
+        CO_value (CV_ref true (CH_defined (CT_def id))).
+    { by rewrite /interpret_operand_type Operand. }
+    rewrite ValueType in Htisub.
+    have Value : closed_value_typing s (VAL_ref (VAL_ref_func a))
+        (CV_ref true (CH_defined (CT_def id))).
+    { eapply reference_call_operand_typing; eauto. }
+    have View := closed_function_operand_view _ _ _ _ _ HST1 Value Expanded.
+    have Principal := closed_instr_compose_suffix _ _ _ _ _ _ _ _ _
+      Htisub0 Htisub (Logic.eq_refl _).
+    rewrite List.app_nil_r in Principal.
+    unfold interpret_operand_results in Inputs, Outputs.
+    rewrite Inputs in Principal.
+    eapply ety_subtyping; last exact Principal.
+    eapply ety_return_invoke with (ts1 := inputs) (ts2 := outputs).
+    + exact View.
+    + have Return := closing_context_return_values _ _ HSourceContext.
+      rewrite Hconjl1 /= in Return. exact Return.
+    + rewrite -Outputs.
+      change (closed_stack_results_subtyping (s_types s)
+        (interpret_operand_results (tc_defined_types SourceContext) extr0)
+        (interpret_operand_results (tc_defined_types SourceContext) extr3)).
+      by apply interpret_results_subtyping.
 Qed.
 
 Theorem t_preservation: forall s f es s' f' es' ts hs hs',

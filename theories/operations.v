@@ -144,7 +144,7 @@ Definition function_reference_match (s : store_record) (inst : moduleinst)
   end.
 
 Definition empty_t_context : t_context :=
-  Build_t_context nil nil nil nil nil nil nil nil nil None nil nil.
+  Build_t_context nil nil nil nil nil nil nil nil nil None nil nil nil.
 
 (** read `len` bytes from `m` starting at `start_idx` *)
 Definition read_bytes (m : meminst) (start_idx : N) (len : nat) : option bytes :=
@@ -379,6 +379,7 @@ Definition global_agree (t1 t2: global_type) : bool :=
   t1 == t2.
           
 Definition context_agree (C C': t_context) : bool :=
+  (C.(tc_func_type_indices) == C'.(tc_func_type_indices)) &&
   (C.(tc_defined_types) == C'.(tc_defined_types)) &&
   (C.(tc_types) == C'.(tc_types)) &&
   (all2 func_agree C.(tc_funcs) C'.(tc_funcs)) &&
@@ -1375,6 +1376,7 @@ Definition component_extension {T: Type} (ext_rel: T -> T -> bool) (l1 l2: list 
    the table/memory grow instructions modify the corresponding types.
 *)
 Definition context_extension (C C' : t_context) : bool :=
+  (C.(tc_func_type_indices) == C'.(tc_func_type_indices)) &&
   (C.(tc_defined_types) == C'.(tc_defined_types)) &&
   (C.(tc_types) == C'.(tc_types)) &&
   (C.(tc_funcs) == C'.(tc_funcs)) &&

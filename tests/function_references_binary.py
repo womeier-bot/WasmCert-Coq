@@ -47,7 +47,18 @@ cases = [
     ("missing_operand", "d4", 123, "instantiation error:"),
     ("unreachable", "00d41a4107", 0, "Execution returned a trap"),
     # Genuine invalid operands: these must reach validation, not fail decoding.
-    # Positive typed-call validation still depends on closed indexed types.
+    # Calls accept a nullable indexed operand; a null validates and then traps.
+    ("indexed_null_call_ref", "d0001400", 0, "Execution returned a trap"),
+    ("indexed_null_return_call_ref", "d0001500", 0, "Execution returned a trap"),
+    ("indexed_nonnull_assertion_traps_before_call", "d000d41400",
+     0, "Execution returned a trap"),
+    ("abstract_null_call_ref_rejected", "d0701400", 123, "Module type checking failure:"),
+    ("abstract_null_return_call_ref_rejected", "d0701500", 123, "Module type checking failure:"),
+    ("out_of_bounds_call_ref_type", "d0001401", 123,
+     "inconsistent closed module type signatures"),
+    ("out_of_bounds_return_call_ref_type", "d0001501", 123,
+     "inconsistent closed module type signatures"),
+    ("unreachable_indexed_call_ref", "001400", 0, "Execution returned a trap"),
     ("numeric_call_ref", "41001400", 123, "instantiation error:"),
     ("numeric_return_call_ref", "41001500", 123, "instantiation error:"),
     ("missing_call_ref_operand", "1400", 123, "instantiation error:"),
@@ -206,6 +217,14 @@ def check_exported_reference_argument(directory):
 
 
 with tempfile.TemporaryDirectory() as directory:
+    # Validation succeeds before the runtime null trap.
+    nullable_tail = pathlib.Path(directory) / "minimal_nullable_return_call_ref.wasm"
+    nullable_tail.write_bytes(bytes.fromhex(
+        "0061736d01000000010401600000030201000707010372756e00000a08010600d00015000b"))
+    result = subprocess.run([exe, str(nullable_tail), "-r", "run"],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Execution returned a trap" in result.stdout + result.stderr
     for name, body, status, expected in cases:
         check_case(directory, name, body, status, expected)
     for name, body, table, status, expected in table_cases:
@@ -213,5 +232,5 @@ with tempfile.TemporaryDirectory() as directory:
     check_imported_initializer(directory)
     check_exported_reference_argument(directory)
 
-total = len(cases) + len(table_cases) + 2
+total = len(cases) + len(table_cases) + 3
 print(f"function-reference binary runtime regressions: {total}/{total}")

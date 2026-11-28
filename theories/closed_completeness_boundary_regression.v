@@ -40,7 +40,7 @@ Definition boundary_module : module :=
     [Build_module_import [] [] (MID_func 1)] [].
 
 Definition boundary_producer_context : t_context :=
-  Build_t_context boundary_producer_types [] [] [] [] [] [] [] [] None [] boundary_names.
+  Build_t_context boundary_producer_types [] [] [] [] [] [] [] [] None [] boundary_names [].
 
 Lemma boundary_producer_instance_typed :
   inst_typing boundary_store boundary_producer_instance = Some boundary_producer_context.

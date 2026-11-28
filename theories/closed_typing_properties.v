@@ -327,7 +327,7 @@ Lemma inst_typing_context_closes s inst source :
   exists C, close_t_context source = Some C.
 Proof.
   unfold inst_typing.
-  destruct (seq.all _ _ && _ && _ && _ && _ && _) eqn:Checked; [|discriminate].
+  destruct (seq.all _ _ && _ && _ && _ && _ && _ && _) eqn:Checked; [|discriminate].
   destruct (those (seq.map (ext_mem_typing s) (inst_mems inst))) as [mems|];
     [|discriminate].
   destruct (those (seq.map (fun address =>
@@ -336,7 +336,7 @@ Proof.
     | None => None end) (inst_datas inst))) as [datas|]; [|discriminate].
   intro Typed. inversion Typed; subst source; clear Typed.
   repeat rewrite andb_true_iff in Checked.
-  destruct Checked as [[[[[_ _] Functions] Tables] Globals] Elements].
+  destruct Checked as [[[[[[_ _] Functions] Tables] Globals] Elements] Indices].
   apply all2_forall2_true in Functions, Tables, Globals, Elements.
   destruct (all2_closing_total (instance_function_view s (inst_defined_types inst))
     (gc_type_context.close_function_type (inst_defined_types inst) 0)
@@ -380,7 +380,7 @@ Lemma inst_typing_names s inst source :
   tc_defined_types source = inst_defined_types inst.
 Proof.
   unfold inst_typing.
-  destruct (seq.all _ _ && _ && _ && _ && _ && _); [|discriminate].
+  destruct (seq.all _ _ && _ && _ && _ && _ && _ && _); [|discriminate].
   destruct (those (seq.map (ext_mem_typing s) (inst_mems inst))); [|discriminate].
   destruct (those (seq.map (fun address =>
     match lookup_N (s_datas s) address with
@@ -1385,6 +1385,25 @@ Proof.
   destruct (store_extension_type_groups Extension) as [suffix Prefix].
   rewrite Prefix. apply andb_true_iff; split;
     now apply closed_value_list_matchesb_prefix.
+Qed.
+
+Lemma closed_function_operand_view s address expected inputs outputs :
+  store_typing s ->
+  closed_value_typing s (VAL_ref (VAL_ref_func address))
+    (CV_ref true (CH_defined (CT_def expected))) ->
+  gc_type_context.expand_function_type s.(s_types) expected =
+    Some (Closed_ft inputs outputs) ->
+  closed_function_view s address (Closed_ft inputs outputs).
+Proof.
+  intros Store Operand Expected.
+  destruct (closed_function_operand_inversion _ _ _ Operand)
+    as [actual [Identity Matches]].
+  destruct (defined_function_matches_variance _ _ _ _ _
+    (store_typing_canonical_registry _ Store) Matches Expected)
+    as [actual_inputs [actual_outputs [Expanded [Arguments Results]]]].
+  unfold closed_function_view.
+  rewrite Identity, Expanded. simpl.
+  apply andb_true_iff. split; assumption.
 Qed.
 
 Lemma closed_function_view_arities s address fi args results actual_args actual_results :
