@@ -107,6 +107,13 @@
 
 (rule
  (alias runtest)
+ (deps element_nullability_binary.py)
+ (action
+  (run python3 -B %{dep:element_nullability_binary.py}
+    %{exe:../src/wasm_coq_interpreter.exe})))
+
+(rule
+ (alias runtest)
  (deps gc_import_boundary_binary.py)
  (action
   (run python3 %{dep:gc_import_boundary_binary.py}

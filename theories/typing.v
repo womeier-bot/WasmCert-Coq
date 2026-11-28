@@ -433,7 +433,7 @@ Inductive be_typing : t_context -> seq basic_instruction -> instr_type -> Prop :
   be_typing C [::BI_table_copy x y] (Tf [::T_num T_i32; T_num T_i32; T_num T_i32] [::])
 | bet_table_init : forall C x y tabtype t,
   lookup_N (tc_tables C) x = Some tabtype ->
-  tabtype.(tt_elem_type) = t ->
+  value_subtyping (T_ref t) (T_ref tabtype.(tt_elem_type)) ->
   lookup_N (tc_elems C) y = Some t ->
   be_typing C [::BI_table_init x y] (Tf [::T_num T_i32; T_num T_i32; T_num T_i32] [::])
 | bet_elem_drop : forall C x t,

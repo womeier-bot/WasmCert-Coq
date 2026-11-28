@@ -42,8 +42,8 @@ Definition gather_m_e_type (tts: list table_type) (el: module_element): option r
   | ME_active x offset =>
       match option_map tt_elem_type (lookup_N tts x) with
       | Some tref =>
-          if tref == el.(modelem_type)
-          then Some tref
+           if value_subtyping (T_ref el.(modelem_type)) (T_ref tref)
+           then Some el.(modelem_type)
           else None
       | None => None
       end
@@ -131,7 +131,7 @@ Definition module_elem_mode_checker (c: t_context) (emode: module_elemmode) (ref
   | ME_active x offset =>
       match lookup_N c.(tc_tables) x with
       | Some tab =>
-          (tab.(tt_elem_type) == reftype) &&
+          value_subtyping (T_ref reftype) (T_ref tab.(tt_elem_type)) &&
           type_checker.b_e_type_checker c offset (Tf nil [::T_num T_i32]) &&
             const_exprs c offset
       | None => false

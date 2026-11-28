@@ -455,7 +455,7 @@ Fixpoint check_single (C : t_context) (ct : option checker_type) (be : basic_ins
           | Some tabt =>
               match lookup_N (tc_elems C) y with
               | Some t =>
-                  if tabt.(tt_elem_type) == t
+                  if value_subtyping (T_ref t) (T_ref tabt.(tt_elem_type))
                   then type_update ts [::(T_num T_i32); (T_num T_i32); (T_num T_i32)] nil
                   else None
               | None => None

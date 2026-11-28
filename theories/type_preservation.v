@@ -1078,9 +1078,9 @@ Proof.
     + by rewrite - Hagree - H2.
   (* table init *)
   - rewrite_context_agree.
-    econstructor; first by eauto.
+    eapply bet_table_init with (t := t); first exact Hnth_ctxext.
     + by rewrite - Htableagree.
-     + by rewrite_context_agree.
+    + by rewrite_context_agree.
   (* memory copy: both memory types may change independently. *)
   - destruct (context_agree_mem_type Hext H) as [mt_dst [Hdst Hagree_dst]].
     destruct (context_agree_mem_type Hext H0) as [mt_src [Hsrc Hagree_src]].
@@ -3004,16 +3004,17 @@ Proof.
       as [primitive_element [PrimitiveClosed PrimitiveSlot]];
     simpl in PrimitiveSlot; rewrite CheckedSlot in PrimitiveSlot;
     injection PrimitiveSlot as <-;
-    rewrite Reference in PrimitiveClosed; injection PrimitiveClosed as <-;
-    rewrite (inst_typing_defined_types HIT1) in ElementClosed;
-    have Value := closed_element_view_read HST1 View H0 ElementClosed H4;
-    destruct (source_table_init_entries s HSourceContext Hconjl0 Hconjr Expected)
+     rewrite (inst_typing_defined_types HIT1) in ElementClosed;
+     have Value := closed_element_view_read HST1 View H0 ElementClosed H4;
+     have TableValue := closed_reference_source_subtyping
+       (store_typing_canonical_registry _ HST1) Hconjl1 PrimitiveClosed Reference Value;
+     destruct (source_table_init_entries s HSourceContext Hconjl0 Hconjr Hconjl1 Expected)
       as [SetEntry InitEntry];
     fold_closed_subtyping;
     eapply ety_subtyping with (t1s := [::CO_value (CV_num T_i32)]) (t2s := nil);
     [eapply closed_table_init_invariant_continuation with
         (expected := tt_elem_type c) (stored := tt_elem_type (tableinst_type tab));
-      [exact (store_typing_canonical_registry _ HST1)|exact Value|eassumption
+       [exact (store_typing_canonical_registry _ HST1)|exact TableValue|eassumption
         |eassumption|exact SetEntry|exact InitEntry]
     |apply closed_instr_input_suffix with (inputs := nil) (outputs := nil);
       exact Hprincipal]

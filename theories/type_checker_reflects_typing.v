@@ -1482,8 +1482,7 @@ Proof.
     + move/eqP in Hif.
       by resolve_tc_be_typing.
     (* Table_init *)
-    + move/eqP in Hif.
-      by resolve_tc_be_typing.
+    + by resolve_tc_be_typing.
     (* Elem_drop *)
     + exists tm; split => //.
       by apply bet_weakening_empty_both; econstructor; eauto.

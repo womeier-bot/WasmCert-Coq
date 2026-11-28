@@ -479,7 +479,7 @@ Definition elemmode_valid (c: t_context) (emode: module_elemmode) (t: reference_
       exists tabtype,
       lookup_N c.(tc_tables) tidx = Some tabtype /\
       let '{| tt_limits := t_lim; tt_elem_type := rt |} := tabtype in
-      rt = t /\
+       value_subtyping (T_ref t) (T_ref rt) /\
       typing.be_typing c es (Tf nil [::T_num T_i32]) /\
       const_exprs c es
   | ME_declarative => True

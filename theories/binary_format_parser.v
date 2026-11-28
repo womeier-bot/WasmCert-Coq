@@ -1118,13 +1118,14 @@ Definition parse_module_start {n} : byte_parser module_start n :=
   (fun func => {| modstart_func := func |}) <$> parse_funcidx.
 
 Definition parse_elemkind {n}: byte_parser reference_type n :=
-  exact_byte x00 $> T_funcref.
+  (* Final Belemkind/flags 0--3 denote non-null function references. *)
+  exact_byte x00 $> Ref_type false HT_func.
 
 (* Slightly messy, but so is the spec *)
 (* https://webassembly.github.io/spec/core/binary/modules.html#element-section *)
 Definition parse_module_element_0 {n} : byte_parser module_element n :=
   ((fun es (fids: list funcidx) =>
-      {| modelem_type := T_funcref;
+      {| modelem_type := Ref_type false HT_func;
         modelem_init := List.map (fun y => cons (BI_ref_func y) nil) fids;
         modelem_mode := ME_active 0%N es; |})
      <$> parse_expr) <*> parse_vec parse_funcidx.
@@ -1151,6 +1152,7 @@ Definition parse_module_element_3 {n} : byte_parser module_element n :=
      <$> parse_elemkind) <*> parse_vec parse_funcidx.
 
 Definition parse_module_element_4 {n} : byte_parser module_element n :=
+  (* Unlike function-index forms, this expression-vector form stays nullable. *)
   ((fun es els =>
       {| modelem_type := T_funcref;
         modelem_init := els;

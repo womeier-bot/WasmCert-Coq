@@ -50,3 +50,19 @@ declaration without its active element. That control must instantiate; the
 original complete module remains the positive element oracle. Runtime offset,
 null and canonical-identity controls are separate from this byte-syntax
 distinction.
+
+The independent byte regressions retain all six exact positive modules,
+exercise passive/declarative legacy types and flag 4, reject nullable segments
+or null values in non-null tables, reject unrelated heaps, and execute
+`table.init` from a passive non-null segment into nullable and non-null tables
+before indirect invocation returns 42:
+
+```sh
+dune build -j 1
+python3 -B tests/element_nullability_binary.py \
+  _build/default/src/wasm_coq_interpreter.exe
+```
+
+`theories/element_nullability_tests.v` separately checks all eight wire forms,
+padded flags, both printer nullabilities, directional validation and unchanged
+table-import invariance.

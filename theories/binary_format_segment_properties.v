@@ -344,13 +344,13 @@ Proof.
   - destruct Wf as [Index Offset].
     destruct (elem_of_wasm_1_0 (Build_module_element rt inits (ME_active index es)))
       as [shortbytes|] eqn:Legacy.
-    + assert (LegacyShape : index = 0%N /\ rt = T_funcref /\
+    + assert (LegacyShape : index = 0%N /\ rt = Ref_type false HT_func /\
         exists indices, those (List.map to_ref_func inits) = Some indices /\
           shortbytes = x00 :: binary_of_expr es ++ binary_of_vec binary_of_funcidx indices).
       { unfold elem_of_wasm_1_0 in Legacy; cbn [modelem_mode modelem_type modelem_init] in Legacy.
         destruct index; [|discriminate].
-        destruct (rt == T_funcref) eqn:TypeRef; [|discriminate].
-         assert (Equal : rt = T_funcref) by exact (elimT eqP TypeRef).
+        destruct (rt == Ref_type false HT_func) eqn:TypeRef; [|discriminate].
+         assert (Equal : rt = Ref_type false HT_func) by exact (elimT eqP TypeRef).
          subst rt.
          change (match those (List.map to_ref_func inits) with
            | Some ys => Some (x00 :: binary_of_expr es ++ binary_of_vec binary_of_funcidx ys)
@@ -374,9 +374,9 @@ Proof.
           rewrite Length; exact Count. }
       assert (Body : parser_complete (parse_module_element_0 (M := option) (n := n))
         (fun parsed result => parsed = binary_of_expr es ++ binary_of_vec binary_of_funcidx indices /\
-          result = Build_module_element T_funcref inits (ME_active 0%N es))).
+          result = Build_module_element (Ref_type false HT_func) inits (ME_active 0%N es))).
       { rewrite Inits; unfold parse_module_element_0.
-        apply concrete_app with (f := fun fids => Build_module_element T_funcref
+        apply concrete_app with (f := fun fids => Build_module_element (Ref_type false HT_func)
           (List.map (fun index => BI_ref_func index :: nil) fids) (ME_active 0%N es))
           (value := indices);
           [apply concrete_map with (value := es); now apply expr_concrete |exact Indices]. }
@@ -384,7 +384,7 @@ Proof.
       assert (Complete : parser_complete (parse_module_element (M := option) (n := n))
         (subopcode_encoding 0%N (fun parsed result =>
           parsed = binary_of_expr es ++ binary_of_vec binary_of_funcidx indices /\
-          result = Build_module_element T_funcref inits (ME_active 0%N es)))).
+          result = Build_module_element (Ref_type false HT_func) inits (ME_active 0%N es)))).
       { unfold parse_module_element; subopcode_dispatch 0%N Leaf. }
       apply (Complete m bound input prefix suffix _ Bytes).
       exists (binary_of_idx 0%N), (binary_of_expr es ++ binary_of_vec binary_of_funcidx indices).

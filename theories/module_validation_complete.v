@@ -47,7 +47,7 @@ Proof.
     unfold module_elem_mode_checker.
     destruct mode => //.
     destruct Hmode as [[limits elem] [Hlookup [Hrt [Htype Hconst]]]].
-    rewrite Hlookup -Hrt eq_refl Hconst andbT.
+    rewrite Hlookup Hrt Hconst andbT.
     by apply/b_e_type_checker_reflects_typing.
 Qed.
 
@@ -99,7 +99,7 @@ Proof.
     unfold gather_m_e_type => /=.
     destruct mode => //.
     destruct Hmode as [[limits elem] [Hlookup [Hrt _]]].
-    by rewrite Hlookup /= Hrt eq_refl.
+    by rewrite Hlookup /= Hrt.
 Qed.
 
 Lemma gather_m_d_types_complete c ds dts :

@@ -692,9 +692,11 @@ Definition to_ref_func (es: list basic_instruction): option funcidx :=
   end.
 
 Definition elem_of_wasm_1_0 (e: module_element): option (list byte) :=
+  (* Legacy flag 0 carries a non-null declaration; never narrow a nullable
+     source segment merely because its initializer expressions are ref.func. *)
   match e.(modelem_mode) with
   | ME_active N0 offset =>
-      if e.(modelem_type) == T_funcref then
+      if e.(modelem_type) == Ref_type false HT_func then
         match those (map to_ref_func e.(modelem_init)) with
         | Some ys =>
             Some (x00 :: binary_of_expr offset ++ binary_of_vec binary_of_funcidx ys)

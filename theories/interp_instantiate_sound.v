@@ -121,7 +121,7 @@ Proof.
     assert (t = modelem_type) as Hteq.
     { unfold gather_m_e_type in Hmap.
       destruct modelem_mode; simpl in *; try by inversion Hmap.
-      remove_bools_options. by apply/eqP.
+      remove_bools_options; congruence.
     }
     subst t.
     repeat split => //.

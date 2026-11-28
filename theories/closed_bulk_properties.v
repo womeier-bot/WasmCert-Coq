@@ -308,10 +308,38 @@ Proof.
   - exact Match.
 Qed.
 
-Lemma source_table_init_entries s source C destination segment raw expected :
+Lemma closed_reference_source_subtyping s names actual expected closed_actual closed_expected value :
+  canonical_registry_valid s.(s_types) ->
+  value_subtyping (T_ref actual) (T_ref expected) ->
+  close_reference_type names actual = Some closed_actual ->
+  close_reference_type names expected = Some closed_expected ->
+  closed_value_typing s value (closed_reference_value closed_actual) ->
+  closed_value_typing s value (closed_reference_value closed_expected).
+Proof.
+  move => Registry Subtype Actual Expected Value.
+  have Transport : closed_stack_value_subtyping s.(s_types)
+      (interpret_operand_type names (T_ref actual))
+      (interpret_operand_type names (T_ref expected)).
+  { by apply interpret_value_subtyping. }
+  have ActualValue := close_reference_type_value _ _ _ Actual.
+  have ExpectedValue := close_reference_type_value _ _ _ Expected.
+  unfold interpret_operand_type in Transport.
+  rewrite (close_concrete_operand _ _ _ ActualValue)
+    (close_concrete_operand _ _ _ ExpectedValue) in Transport.
+  change (closed_operand_typing s value
+    (CO_value (closed_reference_value closed_expected)) = true).
+  eapply operand_subtyping_acceptance with
+    (actual := CO_value (closed_reference_value closed_actual)).
+  - exact Registry.
+  - exact Value.
+  - exact Transport.
+Qed.
+
+Lemma source_table_init_entries s source C destination segment raw raw_element expected :
   close_t_context source = Some C ->
   lookup_N source.(tc_tables) destination = Some raw ->
-  lookup_N source.(tc_elems) segment = Some raw.(tt_elem_type) ->
+  lookup_N source.(tc_elems) segment = Some raw_element ->
+  value_subtyping (T_ref raw_element) (T_ref raw.(tt_elem_type)) ->
   close_table_type source.(tc_defined_types) raw = Some expected ->
   e_typing s C [::AI_basic (BI_table_set destination)]
     (Closed_ft [::CO_value (CV_num T_i32);
@@ -320,7 +348,7 @@ Lemma source_table_init_entries s source C destination segment raw expected :
     (Closed_ft [::CO_value (CV_num T_i32); CO_value (CV_num T_i32);
       CO_value (CV_num T_i32)] nil).
 Proof.
-  move => Context Table Element Closed.
+  move => Context Table Element Subtype Closed.
   destruct (source_table_entries s Context Table Closed) as [SetEntry _].
   split; first exact SetEntry.
   have Entry : be_typing source [::BI_table_init destination segment]

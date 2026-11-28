@@ -59,7 +59,8 @@ Qed.
 
 Definition reference_encoding := reference_type_encoding.
 Definition mutability_encoding bytes mut := bytes = binary_of_mutability mut.
-Definition elemkind_encoding bytes rt := bytes = x00 :: nil /\ rt = T_funcref.
+Definition elemkind_encoding bytes rt :=
+  bytes = x00 :: nil /\ rt = Ref_type false HT_func.
 
 Definition import_descriptor_encoding :=
   fun bytes desc =>
@@ -87,7 +88,7 @@ Definition element_legacy_initializers indices :=
 
 Definition element0_encoding :=
   application_encoding
-    (mapped_encoding (fun es indices => Build_module_element T_funcref
+    (mapped_encoding (fun es indices => Build_module_element (Ref_type false HT_func)
       (element_legacy_initializers indices) (ME_active 0%N es)) Expression)
     element_indices_encoding.
 Definition element1_encoding :=

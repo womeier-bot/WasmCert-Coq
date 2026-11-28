@@ -271,7 +271,7 @@ Definition be_principal_typing (C: t_context) (be: basic_instruction) (tf: instr
       exists tabt t,
       tf = (Tf [::T_num T_i32; T_num T_i32; T_num T_i32] [::]) /\
         lookup_N (tc_tables C) x = Some tabt /\
-        tabt.(tt_elem_type) = t /\
+        value_subtyping (T_ref t) (T_ref tabt.(tt_elem_type)) /\
         lookup_N (tc_elems C) y = Some t
   | BI_elem_drop x =>
       exists t,
