@@ -40,11 +40,11 @@ Proof.
       split.
       * split.
         -- repeat split; vm_compute; intuition discriminate.
-        -- exists {| art_nullable := true; art_heap := AH_func |}; reflexivity.
+        -- exact I.
       * apply EBW_cons.
         -- apply IBW_atomic.
            change (atomic_binary_wf (BI_ref_null (shared_heap_of_abstract AH_func))).
-           apply ABW_ref_null.
+           apply ABW_ref_null. exact I.
         -- constructor.
     + split; vm_compute; discriminate.
   - repeat constructor; vm_compute; intuition discriminate.

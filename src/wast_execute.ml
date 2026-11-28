@@ -221,6 +221,46 @@ let load_wast_module verbosity hs s ovar moddef mod_counter =
   | _ -> error "Exception raised in loading module"
   end
 
+(* Assertion stages are distinct: an invalid module must decode successfully,
+   and a malformed module must fail decoding, not merely fail instantiation.
+   Do not turn unexpected runtime exceptions into successful assertions. *)
+let decode_wast_module verbosity moddef =
+  try
+    match moddef.it with
+    | Textual ast_module ->
+      Parse.parse_module verbosity false (Wasm.Encode.encode ast_module)
+    | Encoded (_, bytes) -> Parse.parse_module verbosity false bytes
+    | Quoted (_, text) -> Parse.parse_module verbosity true text
+  with Wasm.Parse_error.Syntax (_, msg) -> error ("Text syntax error: " ^ msg)
+
+let valid_wast_module m =
+  match Extract.module_type_checker m with
+  | (Some (impts, _), _) -> pure impts
+  | (None, msg) -> error ("Unexpected validation failure: " ^ msg)
+
+let wast_imports_linkable hs s m impts =
+  let (exports, _) = hs in
+  let imports = List.map (fun (name, item) ->
+    match StringMap.find_opt name exports with
+    | None -> None
+    | Some values -> StringMap.find_opt item values
+  ) (get_import_path m) in
+  match Extract.Utility.GC.Types.close_validated s.Extract.s_types m.Extract.mod_types with
+  | None -> false
+  | Some (registry, names) ->
+    List.length imports = List.length impts &&
+    List.length imports = List.length m.Extract.mod_imports &&
+    List.for_all2 (fun ext declaration ->
+      match ext,
+        Extract.Utility.GC.Types.close_import registry names declaration.Extract.imp_desc with
+      | Some v, Some expected ->
+        begin match Extract.external_type_checker Host.hfc Extract.memory_instance s v with
+        | None -> false
+        | Some actual -> Extract.Utility.GC.Types.match_import registry actual expected
+        end
+      | _ -> false
+    ) imports m.Extract.mod_imports
+
 let print_wast_command cmd = 
   (* The diagnostic printer's older decoder may not know an opcode supported by
      the extracted binary parser. A failed diagnostic must not prevent the
@@ -363,7 +403,7 @@ let run_wast_command verbosity max_call_depth cmd hs s mod_counter default_modul
       | Some _ -> error "Unexpected decodable module in assert_malformed"
       end
     | AssertInvalid (moddef, _str) ->
-      let* m = parse_wast_module verbosity moddef in
+      let* m = decode_wast_module verbosity moddef in
       begin match Extract.module_type_checker m with
       | (Some _, _) ->
         error "Unexpected successful validation of an invalid module"
@@ -372,32 +412,31 @@ let run_wast_command verbosity max_call_depth cmd hs s mod_counter default_modul
         pure (hs, s, mod_counter, default_module_name, Verdict_OK)
       end
     | AssertMalformed (moddef, _str) ->
-      begin match to_out (parse_wast_module verbosity moddef) with
-      | OK _ ->
-        error "Unexpected successful parsing of a malformed module"
+      begin match to_out (decode_wast_module verbosity moddef) with
+      | OK _ -> error "Unexpected successful decoding of a malformed module"
       | Error _ ->
         debug_info verbosity stage (fun _ -> "Test passed: correctly rejected a malformed module\n");
         pure (hs, s, mod_counter, default_module_name, Verdict_OK)
       end
     | AssertUnlinkable (moddef, _str) ->
-      let* m = parse_wast_module verbosity moddef in
-      let* () = require_valid_module m in
-      begin match to_out (Execute.instantiate verbosity hs s m) with
-      | Error _ ->
-        debug_info verbosity stage (fun _ -> "Test passed: correctly rejected an unlinkable module\n");
+      let* m = decode_wast_module verbosity moddef in
+      let* impts = valid_wast_module m in
+      if wast_imports_linkable hs s m impts then
+        error "Unexpected successful linking of an unlinkable module"
+      else
         pure (hs, s, mod_counter, default_module_name, Verdict_OK)
-      | OK _ -> error "Unexpected successful linking of an unlinkable module"
-      end
     | AssertUninstantiable (moddef, _str) ->
-      let* m = parse_wast_module verbosity moddef in
-      let* () = require_valid_module m in
-      let* res = Execute.instantiate verbosity hs s m in
-      begin match res with
-      | Cfg_trap (s', _) ->
-        debug_info verbosity stage (fun _ -> "Test passed: instantiation trapped as expected\n");
-        pure (hs, s', mod_counter, default_module_name, Verdict_OK)
-      | _ -> error "Expected an instantiation trap"
-      end
+      let* m = decode_wast_module verbosity moddef in
+      let* impts = valid_wast_module m in
+      if not (wast_imports_linkable hs s m impts) then
+        error "Unexpected linking failure of an uninstantiable module"
+      else
+        let* res = load_wast_module verbosity hs s None moddef mod_counter in
+        begin match res with
+        | (_, _, Cfg_trap (s', _), _, _) ->
+          pure (hs, s', mod_counter, default_module_name, Verdict_OK)
+        | _ -> error "Expected an instantiation trap"
+        end
     end
   | Register (newname_utf8, ovar) ->
     let newname = wasm_name_to_raw_string newname_utf8 in

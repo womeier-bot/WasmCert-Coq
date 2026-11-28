@@ -12,15 +12,23 @@ with tempfile.TemporaryDirectory() as directory:
     (root / "pass.wast").touch()
     (root / "broken.wast").touch()
     exe = root / "interpreter"
-    for bad, status in [
+    cases = [
         ("exit 1", 1),
         ("echo 'no summary'", 1),
         ("echo 'Result: broken'", 1),
         ("echo 'Result: 0/0'", 1),
         ("echo 'Result: 2/1'", 1),
         ("echo 'Result: 0/1'", 1),
+        ("echo 'Result: 1/1'; exit 7", 1),
+        ("echo 'Result: 1/1suffix'", 1),
+        ("echo 'Result: 1/1'; echo 'Result: 1/1'", 1),
+        ("echo 'Result: 000/000'", 1),
+        ("echo 'Result: 009/008'", 1),
+        ("echo 'Result: 008/009'", 1),
+        ("echo 'Result: 008/008'", 0),
         ("echo 'Result: 1/1'", 0),
-    ]:
+    ]
+    for bad, status in cases:
         exe.write_text(
             "#!/bin/bash\n"
             'case "$2" in\n'
@@ -36,4 +44,4 @@ with tempfile.TemporaryDirectory() as directory:
         )
         if result.returncode != status:
             raise AssertionError((bad, result.returncode, result.stdout, result.stderr))
-print("7/7 WAST runner regressions passed")
+print(f"{len(cases)}/{len(cases)} WAST runner regressions passed")

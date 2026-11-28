@@ -259,15 +259,13 @@ Qed.
 
 Lemma reference_concrete n rt :
   binary_locals_printer_properties.printable_local_type (T_ref rt) ->
-  parser_complete (parse_reference_type (Toks := SizedList byte) (M := option) (n := n))
+  parser_complete (parse_source_reference_type (Toks := SizedList byte) (M := option) (n := n))
     (fun parsed result => parsed = binary_of_reference_type rt /\ result = rt).
 Proof.
-  intros [abstract Reference].
+  intro Reference.
   apply (complete_concrete _ binary_format_value_properties.reference_type_encoding).
   - apply binary_format_value_properties.parse_reference_type_complete.
-  - exists abstract; split; [exact Reference |].
-    rewrite Reference, gc_binary_parser_properties.shared_reference_printer_correspondence.
-    destruct abstract as [nullable heap]; destruct nullable, heap; constructor; constructor.
+  - now apply binary_format_value_properties.binary_of_reference_type_encoding.
 Qed.
 
 Lemma index_concrete n index :

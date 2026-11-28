@@ -1,4 +1,5 @@
 From Wasm Require Import local_initialization datatypes_properties operations.
+From Wasm Require Import gc_declaration_typing.
 From mathcomp Require Import ssreflect ssrbool eqtype seq.
 From Stdlib Require Import List NArith.
 
@@ -221,6 +222,15 @@ Lemma initialized_slots_cat {A} (xs ys : list (option A)) :
   initialized_slots (xs ++ ys) = initialized_slots xs ++ initialized_slots ys.
 Proof. by rewrite /initialized_slots map_cat. Qed.
 
+Lemma local_init_sequence_append I J K left right :
+  local_init_sequence I left J ->
+  local_init_sequence J right K ->
+  local_init_sequence I (left ++ right) K.
+Proof.
+  intros Left Right. induction Left; simpl; [exact Right|].
+  econstructor; eauto.
+Qed.
+
 Lemma initialized_slots_some {A} (xs : list A) :
   initialized_slots (map Some xs) = List.repeat true (length xs).
 Proof. induction xs => //=. by rewrite IHxs. Qed.
@@ -241,6 +251,53 @@ Proof.
   move => Hlength.
   by rewrite initialized_slots_cat initialized_slots_some
     initialized_slots_defaults Hlength.
+Qed.
+
+Lemma runtime_local_slot_initialized registry names source slot :
+  runtime_local_slot registry names source = Some slot ->
+  (match slot with Some _ => true | None => false end) =
+    (default_val source != None).
+Proof.
+  destruct source as [number|vector|[nullable heap]|];
+    unfold runtime_local_slot, runtime_default_val;
+    cbn [gc_type_context.close_value_type ref_nullable ref_heap default_val];
+    try (intro E; injection E as <-; reflexivity); try discriminate.
+  destruct (gc_type_context.close_heap_type names 0%N heap); last discriminate.
+  destruct nullable; simpl.
+  - destruct (lower_closed_null registry c); last discriminate.
+    intro E; injection E as <-; reflexivity.
+  - change ((if closed_value_validb registry (CV_ref false c) then Some None else None)
+      = Some slot ->
+      (match slot with Some _ => true | None => false end) = false).
+    destruct (closed_value_validb registry (CV_ref false c)); last discriminate.
+    intro E; injection E as <-; reflexivity.
+Qed.
+
+Lemma initialized_slots_runtime registry names locals slots :
+  runtime_local_slots registry names locals = Some slots ->
+  initialized_slots slots = map (fun t => default_val t != None) locals.
+Proof.
+  unfold runtime_local_slots. rewrite <-those_those0.
+  move: slots; induction locals as [|t ts IH]; intros slots Run.
+  - simpl in Run; injection Run as <-; reflexivity.
+  - simpl in Run.
+    destruct (runtime_local_slot registry names t) as [slot|] eqn:Slot;
+      try discriminate.
+    destruct (those0 (seq.map (runtime_local_slot registry names) ts))
+      as [rest|] eqn:Rest; try discriminate.
+    injection Run as <-. simpl.
+    rewrite (runtime_local_slot_initialized Slot).
+    f_equal. exact (IH _ (Logic.eq_refl _)).
+Qed.
+
+Lemma initialized_slots_runtime_call registry names args params locals slots :
+  length args = length params ->
+  runtime_local_slots registry names locals = Some slots ->
+  initialized_slots (map Some args ++ slots) = initial_local_state params locals.
+Proof.
+  move => Length Slots.
+  by rewrite initialized_slots_cat initialized_slots_some
+    (initialized_slots_runtime Slots) Length.
 Qed.
 
 Section Administrative.
@@ -320,6 +377,7 @@ Proof.
        | Some _ => Some J | None => None end = Some J).
     by rewrite Hbody.
   - injection Hcheck as <-. by exists J.
+  - injection Hcheck as <-. by exists J.
 Qed.
 
 Theorem administrative_local_init_sequence_monotone es I O J :
@@ -351,6 +409,7 @@ Proof.
   - fold check_administrative_local_init_sequence.
     destruct (check_administrative_local_init_sequence l (initialized_slots (f_locs f))) => //.
     move => [<-]. apply local_init_le_refl.
+  - move => [<-]. apply local_init_le_refl.
   - move => [<-]. apply local_init_le_refl.
 Qed.
 
@@ -539,3 +598,21 @@ Proof.
 Qed.
 
 End Administrative.
+
+Theorem initialized_runtime_native_body_admissible `{hfc : host_function_class}
+    registry names args params locals
+    slots body O arity :
+  length args = length params ->
+  runtime_local_slots registry names locals = Some slots ->
+  local_init_sequence (initial_local_state params locals) body O ->
+  exists J,
+    check_administrative_local_init_sequence [::AI_label arity nil (to_e_list body)]
+      (initialized_slots (map Some args ++ slots)) = Some J.
+Proof.
+  move => Length Slots Body.
+  have Check := (proj2 check_local_init_complete) _ _ _ Body.
+  simpl. fold check_administrative_local_init_sequence.
+  rewrite administrative_local_init_source
+    (initialized_slots_runtime_call Length Slots) Check.
+  by eexists.
+Qed.

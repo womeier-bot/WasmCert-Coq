@@ -11,9 +11,10 @@ From Wasm Require Import datatypes binary_format_parser binary_format_printer
   binary_format_atomic_properties leb128_properties gc_types gc_binary.
 Local Notation byte := Byte.byte.
 From Wasm Require Import binary_format_global_properties.
+From Wasm Require Import binary_format_source_value_properties.
 
 Definition declaration_abstract_heap_encoding bytes h :=
-  heap_type_encoding bytes h \/
+  source_legacy_heap_encoding bytes h \/
   (bytes = x69 :: nil /\ h = HT_exn) \/
   (bytes = x74 :: nil /\ h = HT_noexn).
 
@@ -22,9 +23,9 @@ Lemma parse_declaration_abstract_heap_sound n :
     (Toks := SizedList byte) (M := option) (n := n))
     declaration_abstract_heap_encoding.
 Proof.
-  unfold parse_declaration_abstract_heap_type.
+  unfold parse_declaration_abstract_heap_type, parse_source_abstract_heap_type.
   apply parser_sound_alt.
-  - eapply parser_sound_weaken; [apply parse_heap_type_sound |].
+  - eapply parser_sound_weaken; [apply source_legacy_heap_sound |].
     intros bs h E; now left.
   - apply parser_sound_alt.
     + eapply parser_sound_cmap; [apply parser_sound_exact_byte |].
@@ -38,10 +39,11 @@ Lemma parse_declaration_abstract_heap_complete n :
     (Toks := SizedList byte) (M := option) (n := n))
     declaration_abstract_heap_encoding.
 Proof.
-  unfold parse_declaration_abstract_heap_type, declaration_abstract_heap_encoding.
+  unfold parse_declaration_abstract_heap_type, parse_source_abstract_heap_type,
+    declaration_abstract_heap_encoding.
   apply grammar_complete_choice.
-  - apply parse_heap_type_sound.
-  - apply parse_heap_type_complete.
+  - apply source_legacy_heap_sound.
+  - apply source_legacy_heap_complete.
   - apply grammar_complete_choice.
     + eapply parser_sound_cmap; [apply parser_sound_exact_byte |].
       intros bs b [Bytes _]; auto.
@@ -89,7 +91,7 @@ Lemma parse_declaration_heap_sound n :
   parser_sound (parse_declaration_heap_type
     (Toks := SizedList byte) (M := option) (n := n)) declaration_heap_encoding.
 Proof.
-  unfold parse_declaration_heap_type. apply parser_sound_alt.
+  unfold parse_declaration_heap_type, parse_source_heap_type. apply parser_sound_alt.
   - eapply parser_sound_weaken; [apply parse_declaration_abstract_heap_sound |].
     intros bs h E; now left.
   - eapply parser_sound_weaken; [apply grammar_sound_map; apply parse_declaration_index_sound |].
@@ -100,7 +102,7 @@ Lemma parse_declaration_heap_complete n :
   parser_complete (parse_declaration_heap_type
     (Toks := SizedList byte) (M := option) (n := n)) declaration_heap_encoding.
 Proof.
-  unfold parse_declaration_heap_type, declaration_heap_encoding.
+  unfold parse_declaration_heap_type, parse_source_heap_type, declaration_heap_encoding.
   apply grammar_complete_choice.
   - apply parse_declaration_abstract_heap_sound.
   - apply parse_declaration_abstract_heap_complete.
@@ -122,7 +124,7 @@ Lemma parse_declaration_reference_sound n :
   parser_sound (parse_declaration_reference_type
     (Toks := SizedList byte) (M := option) (n := n)) declaration_reference_encoding.
 Proof.
-  unfold parse_declaration_reference_type. apply parser_sound_alt.
+  unfold parse_declaration_reference_type, parse_source_reference_type. apply parser_sound_alt.
   - eapply parser_sound_weaken; [apply grammar_sound_map; apply grammar_sound_tag;
       apply parse_declaration_heap_sound |].
     intros bs h [heap [[body [Bytes E]] Value]].
@@ -164,7 +166,7 @@ Lemma parse_declaration_reference_complete n :
   parser_complete (parse_declaration_reference_type
     (Toks := SizedList byte) (M := option) (n := n)) declaration_reference_encoding.
 Proof.
-  unfold parse_declaration_reference_type, declaration_reference_encoding.
+  unfold parse_declaration_reference_type, parse_source_reference_type, declaration_reference_encoding.
   apply grammar_complete_choice.
   - apply declaration_reference_tag_sound.
   - apply declaration_reference_tag_complete.

@@ -191,16 +191,29 @@ Fixpoint check_single (C : t_context) (ct : option checker_type) (be : basic_ins
       match be with
       | BI_const_num v => type_update ts [::] [::T_num (typeof_num v)]
       | BI_const_vec v => type_update ts [::] [::T_vec (typeof_vec v)]
-      | BI_ref_null t => type_update ts [::]  [::T_ref (Ref_type true t)]
+      | BI_ref_null t =>
+          if source_heap_scopedb C.(tc_types) t then
+            type_update ts [::] [::T_ref (Ref_type true t)]
+          else None
       | BI_ref_is_null => type_update_ref_is_null ts
       | BI_ref_i31 =>
           type_update ts [::T_num T_i32] [::T_ref (Ref_type false HT_i31)]
       | BI_i31_get _ => type_update_i31_get ts
       | BI_ref_as_non_null => type_update_ref_as_non_null ts
-      (* Parsing and dispatch are available, but accepting these instructions
-         requires closed indexed function reference typing. Never substitute
-         abstract funcref validation or a dynamic signature-checking trap. *)
-      | BI_call_ref _ | BI_return_call_ref _ => None
+      | BI_call_ref x =>
+          match lookup_function_type C.(tc_types) x with
+          | Some (Tf inputs outputs) =>
+              type_update ts (T_ref (Ref_type true (HT_type x)) :: inputs) outputs
+          | None => None
+          end
+      | BI_return_call_ref x =>
+          match lookup_function_type C.(tc_types) x, C.(tc_return) with
+          | Some (Tf inputs outputs), Some returns =>
+              if outputs <ts: returns then
+                type_update_top ts (T_ref (Ref_type true (HT_type x)) :: inputs) nil
+              else None
+          | _, _ => None
+          end
       | BI_br_on_non_null x =>
           match lookup_N C.(tc_labels) x with
           | Some label_types =>
@@ -584,6 +597,7 @@ Definition context_reverse (C: t_context): t_context :=
     tc_labels := map rev C.(tc_labels);
     tc_return := option_map rev C.(tc_return);
     tc_refs := C.(tc_refs);
+    tc_defined_types := C.(tc_defined_types);
   |}.
 
 Definition b_e_type_checker (C : t_context) (es : list basic_instruction) (tf : function_type) : bool :=

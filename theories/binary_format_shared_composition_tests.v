@@ -34,6 +34,25 @@ Proof.
         -- constructor.
 Qed.
 
+Example shared_full_source_local_code_roundtrip :
+  binary_format_parser.run
+    (binary_of_code (Build_module_func 0%N
+      (T_ref (Ref_type false (HT_type 4294967295%N)) ::
+       T_ref (Ref_type true HT_exn) :: T_ref (Ref_type false HT_noexn) :: nil)
+      (BI_ref_null (HT_type 4294967295%N) :: nil)))
+    (fun _ => parse_code) =
+  Some
+    (T_ref (Ref_type false (HT_type 4294967295%N)) ::
+     T_ref (Ref_type true HT_exn) :: T_ref (Ref_type false HT_noexn) :: nil,
+     BI_ref_null (HT_type 4294967295%N) :: nil).
+Proof.
+  apply code_locals_roundtrip_from_shared.
+  - vm_compute; reflexivity.
+  - repeat constructor; vm_compute; discriminate.
+  - apply EBW_cons; [apply IBW_atomic, ABW_ref_null; vm_compute; discriminate|constructor].
+  - vm_compute; discriminate.
+Qed.
+
 Example shared_mixed_nonempty_local_code_roundtrip :
   binary_format_parser.run
     (binary_of_code (Build_module_func 0%N
@@ -44,7 +63,7 @@ Proof.
   apply code_locals_roundtrip_from_shared.
   - vm_compute; reflexivity.
   - constructor.
-    + exists {| art_nullable := false; art_heap := AH_i31 |}. reflexivity.
+    + exact I.
     + constructor; [exact I |constructor].
   - exact shared_composition_body_structural_domain.
   - vm_compute; discriminate.

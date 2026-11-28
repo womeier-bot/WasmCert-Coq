@@ -14,6 +14,7 @@ From Wasm Require Import datatypes numerics bytes common binary_format_parser
   leb128_printer_properties leb128_unsigned_printer_properties
   binary_format_simd_complete binary_format_value_properties
   binary_locals_printer_properties binary_uleb128_printer gc_types gc_binary.
+From Wasm Require Import binary_format_source_value_properties.
 Close Scope N_scope.
 Local Notation byte := Byte.byte.
 
@@ -238,8 +239,9 @@ Inductive atomic_binary_wf : basic_instruction -> Prop :=
 | ABW_br_table : forall labels fallback,
     Forall binary_index_wf labels -> binary_vector_length_wf labels ->
     binary_index_wf fallback -> atomic_binary_wf (BI_br_table labels fallback)
-| ABW_ref_null : forall abstract,
-    atomic_binary_wf (BI_ref_null (shared_heap_of_abstract abstract))
+| ABW_ref_null : forall heap,
+    source_heap_binary_wf heap ->
+    atomic_binary_wf (BI_ref_null heap)
 | ABW_select : forall ts,
     Forall printable_local_type ts -> binary_vector_length_wf ts ->
     atomic_binary_wf (BI_select (Some ts))
@@ -339,8 +341,7 @@ Proof.
       induction H; constructor; [now apply binary_of_index_encoding |assumption].
     + now apply binary_of_index_encoding.
   - left; apply control_ref_null.
-    exists (encode_abstract_heap abstract), abstract.
-    destruct abstract; repeat split; try reflexivity; constructor.
+    now apply source_heap_printer.
   - left; cbn [binary_of_be].
     apply control_select_typed; now apply binary_of_value_types_encoding.
   - right; left. rewrite (bulk_single_print _ _ x H).

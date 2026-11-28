@@ -385,6 +385,174 @@ let () =
     (Runtime.resolve_type inst1 BigZ.zero = Runtime.resolve_type inst2 BigZ.one);
   check "production out-of-bounds type resolution fails"
     (Runtime.resolve_type inst2 (BigZ.of_int 2) = None);
+  let function_reference = VAL_ref (VAL_ref_func BigZ.zero) in
+  let indexed nullable index =
+    T_ref { ref_nullable = nullable; ref_heap = HT_type (BigZ.of_int index) } in
+  let producer = { blank with
+    mod_types = function_groups [Tf ([], [T_num T_i32])];
+    mod_globals = [{ modglob_type = { tg_mut = MUT_const; tg_t = indexed true 0 };
+      modglob_init = [BI_ref_null (HT_type BigZ.zero)] }] } in
+  let producer_store, producer_instance = instantiate Runtime.empty_store_record producer in
+  let consumer index = { blank with
+    mod_types = function_groups [Tf ([], [T_num T_i64]); Tf ([], [T_num T_i32])];
+    mod_imports = [{ imp_module = []; imp_name = [];
+      imp_desc = MID_global { tg_mut = MUT_const; tg_t = indexed true index } }];
+    mod_globals = [{ modglob_type = { tg_mut = MUT_const; tg_t = indexed true index };
+      modglob_init = [BI_global_get BigZ.zero] }];
+    mod_tables = [{ modtab_type =
+      { tt_limits = { lim_min = BigZ.one; lim_max = None };
+        tt_elem_type = { ref_nullable = true; ref_heap = HT_type (BigZ.of_int index) } };
+      modtab_init = None }];
+    mod_elems = [{ modelem_type =
+      { ref_nullable = true; ref_heap = HT_type (BigZ.of_int index) };
+      modelem_init = [[BI_global_get BigZ.zero]];
+      modelem_mode = ME_active (BigZ.zero, [BI_const_num (VAL_int32 (i32 BigZ.zero))]) }]
+  } in
+  let imported_global = EV_global (List.hd producer_instance.inst_globals) in
+  begin match Runtime.interp_instantiate_wrapper (Obj.magic ()) producer_store
+      (consumer 1) [imported_global] with
+  | None, message -> failwith ("cross-index closed storage link failed: " ^ message)
+  | Some (store, (frame, initializers)), _ ->
+      check "production cross-index import preserves closed global descriptor"
+        ((List.nth store.s_globals 0).g_type = (List.nth store.s_globals 1).g_type);
+      check "production forwarded indexed null is lowered before storage"
+        ((List.nth store.s_globals 1).g_val = VAL_ref (VAL_ref_null HT_nofunc));
+      check "production element stores the consumer's canonical closed descriptor"
+        ((List.hd store.s_elems).eleminst_type =
+          (List.hd store.s_tables).tableinst_type.tt_elem_type);
+      let rec run fuel cfg depth =
+        if fuel = 0 then failwith "closed table initialization did not terminate";
+        match Runtime.run_one_step (Obj.magic ()) cfg depth with
+        | RSC_normal (_, next, next_depth) -> run (fuel - 1) next next_depth
+        | RSC_value (final_store, _, []) -> final_store
+        | _ -> failwith "closed table initialization failed"
+      in
+      let final_store = run 200
+        (Runtime.interp_cfg_of_wasm
+          (store, (frame, initializers)))
+        BigZ.zero in
+      check "production cross-index element initialization executes"
+        ((List.hd final_store.s_tables).tableinst_elem = [VAL_ref_null HT_nofunc])
+  end;
+  check "production same source index with different closed identity is unlinkable"
+    (match Runtime.interp_instantiate_wrapper (Obj.magic ()) producer_store
+        (consumer 0) [imported_global] with
+     | None, message -> message = "Import type checking failure"
+     | Some _, _ -> false);
+  let tail_origin, origin_instance = instantiate Runtime.empty_store_record
+    { blank with mod_types = function_groups [Tf ([], [])]; mod_funcs = [func 0] } in
+  let origin_address = List.hd origin_instance.inst_funcs in
+  let origin_id = List.hd origin_instance.inst_defined_types in
+  let closed_payload = CV_ref (true, CH_defined (CT_def origin_id)) in
+  let payload = VAL_ref (VAL_ref_func origin_address) in
+  check "tail fixture external non-null payload satisfies its closed descriptor"
+    (Runtime.check_closed_value tail_origin payload closed_payload);
+  let tail_store = { tail_origin with s_globals =
+    [{ g_type = { tg_mut = MUT_const; tg_t = closed_payload }; g_val = payload }] } in
+  let tail_inner = { blank with
+    mod_types = function_groups [Tf ([], []); Tf ([], [T_num T_i32]);
+      Tf ([indexed true 0], [T_num T_i32])];
+    mod_imports = [{ imp_module = []; imp_name = [];
+      imp_desc = MID_global { tg_mut = MUT_const; tg_t = indexed true 0 } }];
+    mod_funcs = [
+      { (func 2) with modfunc_body = [BI_const_num (VAL_int32 (i32 (BigZ.of_int 7)))] };
+      { (func 1) with modfunc_body = [BI_global_get BigZ.zero; BI_return_call BigZ.zero] }]
+  } in
+  let tail_store, tail_instance =
+    match Runtime.interp_instantiate_wrapper (Obj.magic ()) tail_store tail_inner
+      [EV_global BigZ.zero] with
+    | Some (s, (f, [])), _ -> s, f.f_inst
+    | _, message -> failwith ("indexed tail fixture inner module: " ^ message)
+  in
+  let outer = { blank with
+    mod_types = function_groups [Tf ([], [T_num T_i32])];
+    mod_imports = [{ imp_module = []; imp_name = []; imp_desc = MID_func BigZ.zero }];
+    mod_funcs = [{ (func 0) with modfunc_body = [BI_call BigZ.zero] }] } in
+  let tail_store, outer_instance =
+    match Runtime.interp_instantiate_wrapper (Obj.magic ()) tail_store outer
+      [EV_func (List.nth tail_instance.inst_funcs 1)] with
+    | Some (s, (f, [])), _ -> s, f.f_inst
+    | _, message -> failwith ("indexed tail fixture outer module: " ^ message)
+  in
+  check "tail fixture caller has no source name for the payload's canonical ID"
+    (not (List.mem origin_id outer_instance.inst_defined_types));
+  let invocation = match Runtime.invoke_extern tail_store
+      (EV_func (List.nth outer_instance.inst_funcs 1)) [] with
+    | Some instructions -> instructions
+    | None -> failwith "indexed tail fixture invocation rejected"
+  in
+  let rec run_tail fuel cfg depth =
+    if fuel = 0 then failwith "indexed tail fixture did not terminate";
+    match Runtime.run_one_step (Obj.magic ()) cfg depth with
+    | RSC_normal (_, next, next_depth) -> run_tail (fuel - 1) next next_depth
+    | RSC_value (_, _, [VAL_num (VAL_int32 result)]) ->
+        BigZ.equal (Wasm_int.Int32.unsigned result) (BigZ.of_int 7)
+    | _ -> failwith "indexed tail fixture execution failed"
+  in
+  check "indexed tail invocation executes after removing the defining source frame"
+    (run_tail 1000 (Runtime.interp_cfg_of_wasm
+      (tail_store, (Runtime.empty_frame, invocation))) BigZ.zero);
+  check "closed runtime classifier retains native canonical identity"
+    (Runtime.classify_value s2 function_reference =
+      Some (CV_ref (false, CH_defined (CT_def (id 0 0)))));
+  check "source expected type closes with importer names not producer index"
+    (Runtime.check_source_value s2 inst2 function_reference (indexed false 1));
+  check "same raw index with different canonical identity is rejected"
+    (not (Runtime.check_source_value s2 inst2 function_reference (indexed false 0)));
+  check "closed function reference matches nullable expected canonical identity"
+    (Runtime.check_source_value s2 inst2 function_reference (indexed true 1));
+  check "unresolved source-index runtime null is rejected"
+    (Runtime.classify_reference s2 (VAL_ref_null (HT_type BigZ.zero)) = None);
+  check "canonical bottom null matches nullable defined function"
+    (Runtime.check_source_value s2 inst2 (VAL_ref (VAL_ref_null HT_nofunc))
+      (indexed true 1));
+  check "source indexed null lowers to the function hierarchy bottom"
+    (Runtime.lower_null s2 inst2 (HT_type BigZ.one) = Some (VAL_ref_null HT_nofunc));
+  check "out-of-bounds source null does not escape as an index"
+    (Runtime.lower_null s2 inst2 (HT_type (BigZ.of_int 99)) = None);
+  check "canonical bottom null does not match non-null defined function"
+    (not (Runtime.check_source_value s2 inst2 (VAL_ref (VAL_ref_null HT_nofunc))
+      (indexed false 1)));
+  let source_global nullable index =
+    { tg_mut = MUT_const; tg_t = indexed nullable index } in
+  let producer_global = Types.close_global inst1.inst_defined_types (source_global false 0) in
+  let importer_global = Types.close_global inst2.inst_defined_types (source_global false 1) in
+  check "closed global descriptors agree across source index renaming"
+    (producer_global = importer_global);
+  let match_globals a b =
+    match a, b with
+    | Some a, Some b -> Types.match_import s2.s_types (CET_global a) (CET_global b)
+    | _ -> false
+  in
+  check "closed import matching accepts same identity at different source indices"
+    (match_globals producer_global importer_global);
+  check "closed import matching rejects different identity at same source index"
+    (not (match_globals producer_global
+      (Types.close_global inst2.inst_defined_types (source_global false 0))));
+  check "closed import descriptor resolves the nominal function index"
+    (Types.close_import s2.s_types inst2.inst_defined_types (MID_func BigZ.one) =
+      Some (CET_func (id 0 0)));
+  check "immutable closed global import is covariant"
+    (Types.match_import [] (CET_global { tg_mut = MUT_const; tg_t = i31 })
+      (CET_global { tg_mut = MUT_const; tg_t = eq }));
+  check "mutable closed global import is invariant"
+    (not (Types.match_import [] (CET_global { tg_mut = MUT_var; tg_t = i31 })
+      (CET_global { tg_mut = MUT_var; tg_t = eq })));
+  let bounds = { lim_min = BigZ.of_int 3; lim_max = Some (BigZ.of_int 8) } in
+  let source_table = { tt_limits = bounds;
+    tt_elem_type = { ref_nullable = true; ref_heap = HT_type BigZ.one } } in
+  check "closing tables preserves all current limits metadata"
+    (Types.close_table inst2.inst_defined_types source_table =
+      Some { tt_limits = bounds; tt_elem_type =
+        { closed_ref_nullable = true; closed_ref_heap = CH_defined (CT_def (id 0 0)) } });
+  let ct h = { tt_limits = bounds; tt_elem_type =
+    { closed_ref_nullable = true; closed_ref_heap = CH_abstract h } } in
+  check "closed table imports reject element covariance"
+    (not (Types.match_import [] (CET_table (ct HT_i31)) (CET_table (ct HT_eq))));
+  check "closed table imports retain limits subtyping"
+    (Types.match_import [] (CET_table (ct HT_i31))
+      (CET_table { (ct HT_i31) with tt_limits =
+        { lim_min = BigZ.one; lim_max = Some (BigZ.of_int 8) } }));
   let bad = { blank with mod_types = function_groups [Tf ([], [T_bot])] } in
   check "production module validation rejects invalid type declaration"
     (match Runtime.interp_instantiate_wrapper (Obj.magic ()) s2 bad [] with
@@ -483,6 +651,12 @@ let () =
     (Types.array_type mixed_store.s_types (id 0 1) = Some (packed PT_i16));
   check "aggregate source index cannot expand as function"
     (Runtime.expand_function mixed_store mixed_instance BigZ.zero = None);
+  check "source indexed data null lowers to the GC hierarchy bottom"
+    (Runtime.lower_null mixed_store mixed_instance (HT_type BigZ.zero) =
+      Some (VAL_ref_null HT_none));
+  check "lowered data null checks against the indexed expected type"
+    (Runtime.check_source_value mixed_store mixed_instance
+      (VAL_ref (VAL_ref_null HT_none)) (indexed true 0));
   check "production native identity uses uncompressed mixed source index"
     (Runtime.lookup_function_type mixed_store BigZ.zero = Some (id 1 0));
   let repeated_store, repeated_instance = instantiate mixed_store mixed in
@@ -497,4 +671,35 @@ let () =
   check "main instance typing checks source finality agreement"
     (Runtime.instance_context mixed_store
       { mixed_instance with inst_types = forged_source } = None);
+  let forward_base =
+    [[declares true [] (Comp_struct
+       [cf MUT_const (CV_ref (true, CH_defined (CT_def (id 1 0))))])];
+     [declares true [] (Comp_struct [])]]
+  in
+  check "portability permits valid forward destination field references"
+    (Types.validate forward_base);
+  let portable =
+    { blank with mod_types =
+      [[st true [] (Comp_struct [])];
+       [st true [] (Comp_struct [field 0])];
+       [st true [] (Comp_func
+         (Tf ([T_ref { ref_nullable = true; ref_heap = HT_type BigZ.zero }],
+              [T_ref { ref_nullable = true; ref_heap = HT_type BigZ.one }])))]];
+      mod_funcs = [] }
+  in
+  let ported_store, ported_instance =
+    instantiate { Runtime.empty_store_record with s_types = forward_base } portable
+  in
+  check "production portability reuses groups in reverse destination order"
+    (ported_instance.inst_defined_types = [id 1 0; id 0 0; id 2 0]);
+  check "production portability appends only the fresh function group"
+    (List.length ported_store.s_types = 3 &&
+     List.filteri (fun i _ -> i < 2) ported_store.s_types = forward_base);
+  check "production portability preserves full source identity agreement"
+    (Runtime.instance_context ported_store ported_instance <> None);
+  check "production portability substitutes payload source indices"
+    (Runtime.expand_function ported_store ported_instance (BigZ.of_int 2) =
+      Some (Closed_ft
+        ([CV_ref (true, CH_defined (CT_def (id 1 0)))],
+         [CV_ref (true, CH_defined (CT_def (id 0 0)))])));
   Printf.printf "GC extraction: %d/%d checks passed\n" !checks !checks

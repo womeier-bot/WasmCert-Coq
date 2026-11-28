@@ -159,13 +159,11 @@ Theorem binary_of_table_type_encoding tt :
     printable_local_type (T_ref tt.(tt_elem_type)) ->
   table_type_encoding (binary_of_table_type tt) tt.
 Proof.
-  intros [Wf [abstract Reference]].
+  intros [Wf Reference].
   exists (binary_of_reference_type tt.(tt_elem_type)),
     (binary_of_limits tt.(tt_limits)).
   split; [reflexivity |]. split; [|now apply binary_of_limits_encoding].
-  exists abstract; split; [exact Reference |].
-  rewrite Reference, gc_binary_parser_properties.shared_reference_printer_correspondence.
-  destruct abstract as [nullable heap]; destruct nullable, heap; constructor; constructor.
+  now apply binary_of_reference_type_encoding.
 Qed.
 
 Definition module_table_encoding bytes table :=
@@ -262,8 +260,7 @@ Proof.
       - intros j lower tokens prefix0 suffix0 table Bytes0
           [ty [[references [limits [Parts [Reference T]]]] Value]].
         assert (V : value_type_encoding references (T_ref (tt_elem_type ty))).
-        { destruct Reference as [abstract [Reference R]].
-          rewrite Reference. now apply binary_locals_properties.valtype_abstract_reference. }
+        { now apply reference_value_type_encoding. }
         destruct (value_type_encoding_head references _ V)
           as [head [tail [R [_ Different]]]].
         eapply parser_initial_mismatch with (expected := x40) (actual := head)

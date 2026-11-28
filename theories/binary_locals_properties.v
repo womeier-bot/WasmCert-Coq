@@ -1,10 +1,11 @@
-(** Binary local-declaration grammars for the production abstract type fragment.
-    Indexed source references remain behind the shared canonical closing boundary. *)
+(** Binary local-declaration grammars for full source value types.
+    Indexed syntax remains distinct from canonical runtime closing. *)
 From Stdlib Require Import List Strings.Byte NArith.
 From parseque Require Import Parseque Success.
 From Wasm Require Import datatypes_properties binary_format_parser
   binary_format_parser_properties binary_vector_properties binary_uleb128
   gc_binary gc_binary_parser_properties gc_types.
+From Wasm Require Import binary_format_source_value_properties.
 
 Inductive concrete_valtype_prefix :
     list Byte.byte -> value_type -> list Byte.byte -> Prop :=
@@ -25,7 +26,38 @@ Inductive concrete_valtype_prefix :
 | valtype_abstract_reference : forall input reference suffix,
     abstract_reference_encoding input reference suffix ->
     concrete_valtype_prefix input
-      (T_ref (shared_reference_of_abstract reference)) suffix.
+      (T_ref (shared_reference_of_abstract reference)) suffix
+| valtype_source : forall bytes type suffix,
+    declaration_value_encoding bytes type ->
+    concrete_valtype_prefix (bytes ++ suffix) type suffix.
+
+Lemma concrete_valtype_source input type suffix :
+  concrete_valtype_prefix input type suffix ->
+  exists bytes, input = bytes ++ suffix /\ declaration_value_encoding bytes type.
+Proof.
+  intro Encoding. destruct Encoding.
+  all: try solve [
+    match goal with
+    | |- exists bytes, ?b :: ?rest = bytes ++ ?rest /\
+        declaration_value_encoding bytes (T_num ?number) =>
+      exists (b :: nil); split; [reflexivity|];
+      left; exists number; split; reflexivity
+    end].
+  - exists (x7b :: nil); split; [reflexivity|].
+    right; left; exists T_v128; split; reflexivity.
+  - exists (x70 :: nil); split; [reflexivity|].
+    right; right; exists T_funcref; split; [|reflexivity].
+    right; right; exists HT_func; split; [|reflexivity].
+    left; exists x70, AH_func; split; [reflexivity|split; [constructor|reflexivity]].
+  - exists (x6f :: nil); split; [reflexivity|].
+    right; right; exists T_externref; split; [|reflexivity].
+    right; right; exists HT_extern; split; [|reflexivity].
+    left; exists x6f, AH_extern; split; [reflexivity|split; [constructor|reflexivity]].
+  - destruct (abstract_reference_source _ _ _ H) as [bytes [Bytes Reference]].
+    exists bytes; split; [exact Bytes|].
+    right; right; eexists; split; [exact Reference|reflexivity].
+  - eexists; auto.
+Qed.
 
 Lemma parse_concrete_valtype_prefix : forall n m (input : SizedList Byte.byte m)
     type suffix (Hle : (m <= n)%nat),
@@ -35,15 +67,14 @@ Lemma parse_concrete_valtype_prefix : forall n m (input : SizedList Byte.byte m)
         Parser (SizedList Byte.byte) Byte.byte option value_type n)
         Hle input) = Some (type, suffix).
 Proof.
-  intros n m [input Hlength] type suffix Hle Hgrammar.
-  cbn [Sized.value] in Hgrammar.
-  inversion Hgrammar; subst; try reflexivity.
-  match goal with
-  | Href : abstract_reference_encoding _ _ _ |- _ => destruct Href
-  end;
-    match goal with
-    | Hheap : abstract_heap_encoding _ _ |- _ => destruct Hheap
-    end; reflexivity.
+  intros n m input type suffix Hle Hgrammar.
+  destruct (concrete_valtype_source _ _ _ Hgrammar) as [bytes [Bytes Encoding]].
+  destruct (parse_declaration_value_complete n m Hle input bytes suffix type Bytes Encoding)
+    as [result [Run [Value Rest]]].
+  rewrite Run. cbn [option_map observe_reader].
+  change (Some (Success.value result,
+    binary_parser_combinator_properties.output_bytes result) = Some (type, suffix)).
+  now rewrite Value, Rest.
 Qed.
 
 Lemma parse_concrete_valtype_sound : forall n m (input : SizedList Byte.byte m)
@@ -55,34 +86,16 @@ Lemma parse_concrete_valtype_sound : forall n m (input : SizedList Byte.byte m)
     concrete_valtype_prefix (@Sized.value _ _ _ input) type suffix.
 Proof.
   intros n m input type suffix Hle Hobs.
-  unfold parse_value_type in Hobs.
-  apply parser_alt_prefix_inv in Hobs as [Hnum | Hrest].
-  - apply parser_map_prefix_inv in Hnum as [number [Htype Hnumber]].
-    subst type. destruct input as [input Hlength].
-    destruct input as [|b input]; cbn in Hlength; subst m; [discriminate |].
-    destruct b; cbn in Hnumber; try discriminate;
-      inversion Hnumber; subst; constructor.
-  - apply parser_alt_prefix_inv in Hrest as [Hvec | Href].
-    + apply parser_map_prefix_inv in Hvec as [vector [Htype Hvector]].
-      subst type. destruct input as [input Hlength].
-      destruct input as [|b input]; cbn in Hlength; subst m; [discriminate |].
-      destruct b; cbn in Hvector; try discriminate;
-        inversion Hvector; subst; constructor.
-    + apply parser_map_prefix_inv in Href as [reference [Htype Hreference]].
-      subst type. unfold parse_reference_type in Hreference.
-      apply parser_map_prefix_inv in Hreference as [abstract [Hreference Habstract]].
-      subst reference.
-      destruct (runParser (parse_gc_abstract_reference_type :
-        Parser (SizedList Byte.byte) Byte.byte option abstract_reference_type n)
-        Hle input) as [result|] eqn:Hrun; [|discriminate].
-      cbn [observe_reader] in Habstract.
-      inversion Habstract; subst abstract suffix.
-      destruct (parse_gc_abstract_reference_sound n m Hle input result Hrun)
-        as [bytes [Hinput Hbytes]].
-      unfold binary_parser_combinator_properties.output_bytes,
-        binary_parser_combinator_properties.input_bytes in Hinput.
-      apply valtype_abstract_reference. rewrite Hinput.
-      now apply abstract_reference_encoding_suffix.
+  destruct (runParser (parse_value_type :
+    Parser (SizedList Byte.byte) Byte.byte option value_type n) Hle input)
+    as [result|] eqn:Run; [|discriminate].
+  change (Some (Success.value result,
+    binary_parser_combinator_properties.output_bytes result) = Some (type, suffix)) in Hobs.
+  inversion Hobs; subst.
+  destruct (parse_declaration_value_sound n m Hle input result Run)
+    as [bytes [Bytes Encoding]].
+  unfold binary_parser_combinator_properties.input_bytes in Bytes.
+  rewrite Bytes. now apply valtype_source.
 Qed.
 
 Inductive local_decl_prefix :

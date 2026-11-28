@@ -1,5 +1,28 @@
 # Binary tail-call conformance
 
+## CLOSED integration audit
+
+The resolved merge of `3687537488d2c3eabbc7a6cb54f010caa5b0e558`, with published
+`9c7c772` selectively adapted, passes full build, forced tests and kernel
+checking. Fresh executable results
+are **54/176** final-tail commands (16/51 direct, 21/72 indirect, 17/53 reference), **2/10** across the
+five indexed probes, **54,847/54,853** core+memory, and **53,978/54,004** on the
+unchanged historical root. All binary commands are retained; no crashes count
+as passes. The nullable indexed tail-call probe validates and null-traps
+(2/2). The four other probes parse but fail validation. Positive canonical
+`ref.func` and indexed-result source subtyping remain separately owned work.
+
+The six additional core+memory failures are two old assertions each in
+`data.wast`, `elem.wast` and `global.wast` rejecting defined immutable
+`global.get` in constant expressions. The incoming extended-constant
+implementation accepts these. No fixtures or stage checks were changed.
+Equivalent minimal modules for all three shapes independently pass
+`wasm-tools 1.263.0 validate --features=wasm3`.
+The six exact binaries, baseline checking paths, pinned final rules and 14
+runtime/rejection controls are documented in
+[`docs/closed-integration-audit.md`](../../docs/closed-integration-audit.md).
+Older counts elsewhere are historical, not a claim that this audit is green.
+
 ## Shared expression/code proof scope
 
 The selectively integrated shared handoff (`654b6a1`, `dfb1013`, and final-u64
@@ -19,12 +42,11 @@ closing. Its exact residual conditions are:
 
 - Ordinary indices and vector counts fit u32; function bodies and framed
   code-section payloads have u32 byte sizes; expanded local count is `<2^32`.
-- Local, block-value and typed-select reference descriptors belong to the
-  production fragment: all ten abstract heaps, with either nullability.
-  `ref.null` similarly uses an abstract heap descriptor. Indexed heap/value
-  types and exception heaps remain outside these codec domains until their
-  source-to-canonical runtime closing boundary is connected. No module-local
-  `HT_type n` is interpreted as runtime identity `n`.
+- Local, block-value, typed-select and `ref.null` descriptors cover all twelve
+  source abstract heaps, both nullabilities and bounded u32 module-local
+  indices. The independent source codec layer sits below locals and
+  declarations, avoiding an import cycle. No module-local `HT_type n` is
+  interpreted as runtime identity `n`.
 - Indexed `call_ref`/`return_call_ref` **instruction immediates** have byte
   codecs under the u32 bound. This does not establish positive indexed-call
   validation, expected-type closing, null lowering or execution.
@@ -77,8 +99,8 @@ syntax retains both implicit-null and explicit initializer forms.
 
 `module_binary_wf` requires UTF-8 names, representable index/limit/vector
 counts, u32 section/body sizes, bounded source declaration fields and the
-structural expression/local domains above. Runtime-facing global/table/element
-reference types still use the supported abstract fragment. Source declaration
+structural expression/local domains above. Global/table/element reference
+types use the same full source reference codec. Source declaration
 indices remain source indices: none of these results validates recursive type
 scope/subtyping, closes expectations into canonical store identities, or
 enables positive indexed-call execution.

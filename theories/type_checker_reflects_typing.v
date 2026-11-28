@@ -682,6 +682,8 @@ Proof.
     by unfold type_update_top in Htc; simplify_tc_goal.
   - unfold type_update_ref_as_non_null in Htc.
     destruct ct as [[|t c_ts] unr]; destruct unr; simplify_tc_goal.
+  - destruct f; by eapply type_update_reachable; eauto.
+  - destruct f; by unfold type_update_top in Htc; simplify_tc_goal.
   - unfold type_update_i31_get in Htc.
     destruct ct as [[|t c_ts] unr]; destruct unr; simplify_tc_goal.
 Qed.
@@ -892,12 +894,12 @@ Proof.
     have Href := is_ref_t_subtyping Hhead Hif.
     rewrite Href.
     unfold type_update in Hcheck.
-    destruct (consume ct1 (head T_bot (CT_type ct1) :: r)) as [tail|] eqn:Hconsume;
+    destruct (consume ct1 (head T_bot (CT_type ct1) :: l0)) as [tail|] eqn:Hconsume;
       try discriminate.
     injection Hcheck as <-.
     destruct (consume_subtyping Hconsume Hsub) as [tail' [Hconsume' Htail]].
     have Hconsume_low :
-      consume ct1' (head T_bot (CT_type ct1') :: r) = Some tail'.
+      consume ct1' (head T_bot (CT_type ct1') :: l0) = Some tail'.
     { destruct ct1' as [[|u us] [|]]; simpl in Hconsume' |- * => //.
       all: rewrite value_subtyping_eq.
       all: simpl in Hhead; by rewrite Hhead in Hconsume'. }
@@ -1429,7 +1431,8 @@ Proof.
     (* Replace_vec *)
     + by resolve_tc_be_typing.
     (* Ref_null *)
-    + by resolve_tc_be_typing.
+    + rewrite source_heap_scopedb_map in Hif.
+      by resolve_tc_be_typing.
     (* Ref_is_null *)
     + by apply type_update_ref_is_null_bet with (cts' := cts').
     (* Ref_func *)
@@ -1620,7 +1623,7 @@ Proof.
       destruct Hupdate as [tn [ts1 [ts2 [Hagree' Hsub]]]].
       rewrite revK in Hsub.
       exists tn; split => //.
-      eapply bet_subtyping; first by apply bet_return with (ts := r) => //.
+      eapply bet_subtyping; first by eapply bet_return; eauto.
       by apply Hsub.
     (* Call *)
     + apply nth_error_map in Hoption as [ts [Hnth <-]].
@@ -1651,12 +1654,10 @@ Proof.
       injection Heq as <- Hrevr.
       apply (f_equal rev) in Hrevr; repeat rewrite revK in Hrevr; subst.
       rewrite revK in Hsub.
-      have Hcov : rev tm0 <ts: r.
-      { apply values_subtyping_rev in Hif. by rewrite revK in Hif. }
+      have Hcov := values_subtyping_rev Hif.
+      rewrite revK in Hcov.
       exists tn; split => //.
-      eapply bet_subtyping; first
-        (eapply bet_return_call with (t1s := r0) (t2s := rev tm0)
-          (returns := r); eauto).
+      eapply bet_subtyping; first (eapply bet_return_call; eauto).
       by eauto.
     (* Return_call_indirect *)      
     + destruct f as [tn0 tm0].
@@ -1669,14 +1670,37 @@ Proof.
       injection Heq as <- Hrevr.
       apply (f_equal rev) in Hrevr; repeat rewrite revK in Hrevr; subst.
       rewrite rev_cons revK -cats1 in Hsub.
-      have Hcov : rev tm0 <ts: r.
-      { apply values_subtyping_rev in Hif0. by rewrite revK in Hif0. }
+      have Hcov := values_subtyping_rev Hif0.
+      rewrite revK in Hcov.
       exists tn; split => //.
-      eapply bet_subtyping; first by eapply bet_return_call_indirect with
-        (t1s := r0) (t2s := rev tm0) (returns := r); eauto.
+      eapply bet_subtyping; first by eapply bet_return_call_indirect; eauto.
       by eauto.
     + by eapply type_update_ref_as_non_null_bet; eauto.
-    + destruct r as [|t labels] => //=.
+    + destruct f.
+      apply lookup_function_type_reverse_inv in Hoption as [signature [Lookup Reverse]].
+      destruct signature; simpl in Reverse; inversion Reverse; subst; clear Reverse.
+      eapply type_update_agree_subtyping in Hupdate; eauto.
+      destruct Hupdate as [tn [Agreement Subtype]].
+      rewrite rev_cons revK -cats1 revK in Subtype.
+      exists tn; split => //.
+      eapply bet_subtyping; last exact Subtype.
+      by eapply bet_call_ref; eauto.
+    + destruct f as [inputs outputs].
+      destruct (tc_return C) as [returns|] eqn:Return; last discriminate.
+      simpl in Hupdate.
+      destruct (outputs <ts: rev returns) eqn:Covariance; last discriminate.
+      apply lookup_function_type_reverse_inv in Hoption as [signature [Lookup Reverse]].
+      destruct signature as [source_inputs source_outputs].
+      simpl in Reverse. inversion Reverse; subst inputs outputs; clear Reverse.
+      eapply type_update_top_agree_subtyping in Hupdate; eauto.
+      destruct Hupdate as [tn [before [after [Agreement Subtype]]]].
+      rewrite rev_cons revK -cats1 in Subtype.
+      have Covariant : source_outputs <ts: returns.
+      { apply values_subtyping_rev in Covariance. by rewrite !revK in Covariance. }
+      exists tn; split => //.
+      eapply bet_subtyping; last exact Subtype.
+      by eapply bet_return_call_ref; eauto.
+    + destruct l0 as [|t labels] => //=.
       simpl in *.
       apply nth_error_map in Hoption as [source_labels [Hnth Hrev]].
       apply (f_equal rev) in Hrev.
@@ -1738,6 +1762,9 @@ Proof.
     move => Hbet.
     assert (b_e_type_checker C bes (Tf tn tm)) as H; (try by rewrite H in Htc_bool); clear Htc_bool.
     induction Hbet; subst => //=; (try rewrite H); unfold type_update, type_update_top, produce; simplify_tc_goal; (try by unfold c_types_agree in *; simplify_tc_goal).
+    (* Ref_null *)
+    + rewrite source_heap_scopedb_map H.
+      by unfold c_types_agree; simplify_tc_goal.
     (* Ref_func *)
     + move/inP in H0.
       by rewrite H0.

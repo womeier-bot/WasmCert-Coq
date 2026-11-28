@@ -92,7 +92,7 @@ Ltac module_leaf_sound :=
     let head := module_grammar_parser_head p in
     first
       [constr_eq head (@parse_expr); apply wasm_production_parse_expr_sound
-      |constr_eq head (@parse_reference_type); apply parse_reference_type_sound
+      |constr_eq head (@parse_source_reference_type); apply parse_reference_type_sound
       |constr_eq head (@parse_elemkind); apply parse_elemkind_general_sound
       |constr_eq head (@parse_name); apply parse_name_sound
       |constr_eq head (@parse_table_type); apply parse_table_type_general_sound
