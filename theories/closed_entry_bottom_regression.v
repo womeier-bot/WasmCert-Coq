@@ -84,7 +84,7 @@ Proof.
 Qed.
 
 Definition closed_empty_context : closed_t_context :=
-  Build_t_context nil nil nil nil nil nil nil nil nil None nil nil.
+  Build_t_context nil nil nil nil nil nil nil nil nil None nil nil nil.
 
 (** Before the separate operand domain, this sequence refuted composition
     inversion. It is now a positive regression with an explicit bottom middle;

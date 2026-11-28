@@ -598,6 +598,7 @@ Definition context_reverse (C: t_context): t_context :=
     tc_return := option_map rev C.(tc_return);
     tc_refs := C.(tc_refs);
     tc_defined_types := C.(tc_defined_types);
+    tc_func_type_indices := C.(tc_func_type_indices);
   |}.
 
 Definition b_e_type_checker (C : t_context) (es : list basic_instruction) (tf : function_type) : bool :=

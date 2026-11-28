@@ -5,6 +5,8 @@
 [Initializer provenance](initializer-provenance.md) records exact historical
 bytes, pinned final rules, runtime/rejection controls and the separate final
 memory/initializer profile. Historical source oracles remain unchanged.
+[Element provenance](element-provenance.md) distinguishes legacy function-index
+element nullability from active element/table reference subtyping.
 Current plans, integration status and complete audit results belong in
 [draft PR #6's description](https://github.com/womeier/WasmCert-Coq/pull/6).
 

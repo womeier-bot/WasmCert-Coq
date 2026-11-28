@@ -12,7 +12,7 @@ Definition simd_memory_test_context : t_context :=
      tc_mems := Build_limits 1%N None :: nil;
      tc_globals := nil; tc_elems := nil; tc_datas := nil;
       tc_locals := nil; tc_labels := nil; tc_return := None; tc_refs := nil;
-      tc_defined_types := nil |}.
+      tc_defined_types := nil; tc_func_type_indices := nil |}.
 
 Definition simd_lane_i32_stack :=
   Build_checker_type (T_vec T_v128 :: T_num T_i32 :: nil) false.

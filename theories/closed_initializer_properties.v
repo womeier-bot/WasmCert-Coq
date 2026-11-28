@@ -259,7 +259,7 @@ Definition append_initializer_globals {V R F O} (C : t_context_gen V R F O)
     (globals : list (global_type_gen V)) :=
   Build_t_context C.(tc_types) C.(tc_funcs) C.(tc_tables) C.(tc_mems)
     (C.(tc_globals) ++ globals) C.(tc_elems) C.(tc_datas) C.(tc_locals)
-    C.(tc_labels) C.(tc_return) C.(tc_refs) C.(tc_defined_types).
+    C.(tc_labels) C.(tc_return) C.(tc_refs) C.(tc_defined_types) C.(tc_func_type_indices).
 
 Lemma close_initializer_globals source base globals closed_globals :
   close_t_context source = Some base ->
@@ -320,7 +320,7 @@ Qed.
 Definition initializer_type_names (C : t_context) names : t_context :=
   Build_t_context C.(tc_types) C.(tc_funcs) C.(tc_tables) C.(tc_mems)
     C.(tc_globals) C.(tc_elems) C.(tc_datas) C.(tc_locals)
-    C.(tc_labels) C.(tc_return) C.(tc_refs) names.
+    C.(tc_labels) C.(tc_return) C.(tc_refs) names C.(tc_func_type_indices).
 
 Lemma initializer_source_type_names C es tf names :
   be_typing C es tf ->

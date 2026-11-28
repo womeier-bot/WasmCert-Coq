@@ -11,10 +11,16 @@
   (modules extract SIMD_ops utils)
   (libraries wasm parray zarith))
 
+(library
+  (name wast_script_dispatch)
+  (wrapped false)
+  (modules wast_binary_script)
+  (libraries wasm))
+
 (executable
   (name wasm_coq_interpreter)
-  (modules (:standard \ extract SIMD_ops utils))
-  (libraries cmdliner wasm unix parray zarith wasmcert_extracted)
+   (modules (:standard \ extract SIMD_ops utils wast_binary_script))
+   (libraries cmdliner wasm unix parray zarith wasmcert_extracted wast_script_dispatch)
   (modes (best exe))
   (public_name wasm_coq_interpreter)
   (promote (into ../))

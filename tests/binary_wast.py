@@ -85,7 +85,7 @@ def convert(tool, source, destination):
             if "filename" not in command:
                 if re.search(r"\(ref\.null\s*\)", original):
                     entry["script_frontend_requirement"] = (
-                        "untyped ref.null script result; retained unchanged, not counted as a pass")
+                        "any-null script result dispatch; original command retained unchanged")
                 output.append(original)
                 continue
             if command["module_type"] != "binary":

@@ -315,7 +315,8 @@ Definition module_source_context (m : module) : option t_context :=
         (ext_t_globals imports ++ map modglob_type m.(mod_globals))
         (map modelem_type m.(mod_elems)) (List.repeat tt (length m.(mod_datas)))
         nil nil None
-        (iota_N 0 (length (ext_t_funcs imports ++ functions))) nil)
+        (iota_N 0 (length (ext_t_funcs imports ++ functions))) nil
+        (module_function_type_indices m))
   | _, _ => None
   end.
 
@@ -433,7 +434,8 @@ Definition const_context_add_global (c : t_context) (gt : global_type) : t_conte
      tc_labels := c.(tc_labels);
      tc_return := c.(tc_return);
      tc_refs := c.(tc_refs);
-     tc_defined_types := c.(tc_defined_types) |}.
+     tc_defined_types := c.(tc_defined_types);
+     tc_func_type_indices := c.(tc_func_type_indices) |}.
 
 Definition const_context_add_globals (c : t_context) (gts : list global_type) : t_context :=
   {| tc_types := c.(tc_types);
@@ -447,7 +449,8 @@ Definition const_context_add_globals (c : t_context) (gts : list global_type) : 
      tc_labels := c.(tc_labels);
      tc_return := c.(tc_return);
      tc_refs := c.(tc_refs);
-     tc_defined_types := c.(tc_defined_types) |}.
+     tc_defined_types := c.(tc_defined_types);
+     tc_func_type_indices := c.(tc_func_type_indices) |}.
 
 Definition extended_global_typing (c : t_context) (g : module_global) : Prop :=
   extended_const_exprs c g.(modglob_init) /\
@@ -666,6 +669,7 @@ Definition module_components_typing (m : module) (impts : list extern_type) (exp
     tc_return := None;
     tc_refs := xs;
     tc_defined_types := nil;
+    tc_func_type_indices := module_function_type_indices m;
   |} in
   let c' := {|
     tc_types := tfs;
@@ -680,6 +684,7 @@ Definition module_components_typing (m : module) (impts : list extern_type) (exp
     tc_return := None;
     tc_refs := xs;
     tc_defined_types := nil;
+    tc_func_type_indices := module_function_type_indices m;
   |} in
   List.Forall source_subtype_valid tfs /\
   List.Forall2 (module_func_typing c) fs fts /\

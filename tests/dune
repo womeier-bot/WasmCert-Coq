@@ -93,6 +93,18 @@
  (deps test_final_profile.py binary_wast.py prepare_final_memory_const_binary.py)
  (action (run python3 -B %{dep:test_final_profile.py})))
 
+(test
+ (name wast_binary_script_test)
+ (modules wast_binary_script_test)
+ (libraries wasm wast_script_dispatch))
+
+(rule
+ (alias runtest)
+ (deps binary_script_definitions.py)
+ (action
+  (run python3 -B %{dep:binary_script_definitions.py}
+    %{exe:../src/wasm_coq_interpreter.exe})))
+
 (rule
  (alias runtest)
  (deps gc_import_boundary_binary.py)

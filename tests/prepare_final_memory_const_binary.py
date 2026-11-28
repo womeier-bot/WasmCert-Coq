@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 
 from binary_wast import convert, forms
@@ -46,6 +47,35 @@ def inventory(source):
     ]
 
 
+def root_projection(raw):
+    text = raw.decode()
+    spans = [(a, b) for a, b, depth in forms(text) if depth == 0]
+    # The pre-existing legacy script parser groups an all-field file into one
+    # implicit module. This inventories that grouping; it does not parse module
+    # syntax or change the file passed to the interpreter.
+    fields = {"type", "import", "func", "table", "memory", "global",
+              "export", "start", "elem", "data"}
+    heads = [re.match(r"\(\s*([^\s()]+)", text[a:b]) for a, b in spans]
+    inline = bool(spans) and all(head and head[1] in fields for head in heads)
+    commands = [
+        {"source_form": i, "source_command": 1 if inline else i,
+         "output_command": 1 if inline else i,
+         "source_line": text.count("\n", 0, a) + 1,
+         "source_end_line": text.count("\n", 0, b) + 1,
+         "source_sha256": digest(text[a:b].encode())}
+        for i, (a, b) in enumerate(spans, 1)
+    ]
+    result = {
+        "source_forms": len(spans),
+        "source_commands": 1 if inline else len(spans),
+        "retained_commands": 1 if inline else len(spans),
+        "deferred_text_commands": 0, "commands": commands,
+    }
+    if inline:
+        result["grouping"] = "all source fields form one existing implicit module command"
+    return result
+
+
 def prepare(suite, output, tool):
     suite, output = suite.resolve(), output.resolve()
     if output == suite or suite in output.parents:
@@ -68,18 +98,7 @@ def prepare(suite, output, tool):
                       for p in choice["superseded"]]
         if choice["family"] == "root":
             destination.write_bytes(raw)
-            text = raw.decode()
-            commands = [(a, b) for a, b, depth in forms(text) if depth == 0]
-            mapping = {
-                "source_commands": len(commands), "retained_commands": len(commands),
-                "deferred_text_commands": 0,
-                "commands": [
-                    {"source_command": i, "output_command": i,
-                     "source_line": text.count("\n", 0, a) + 1,
-                     "source_end_line": text.count("\n", 0, b) + 1,
-                     "source_sha256": digest(text[a:b].encode())}
-                    for i, (a, b) in enumerate(commands, 1)],
-            }
+            mapping = root_projection(raw)
         else:
             mapping = convert(tool, source, destination)
         manifest.append({

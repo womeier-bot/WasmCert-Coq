@@ -822,8 +822,21 @@ Proof.
       i.(inst_elems) i.(inst_context).(tc_elems).
   { eapply all2_predicate_extension with (old := instance_element_view s i.(inst_defined_types));
       eauto using instance_element_view_extension. }
+  have Indices : all2 (instance_function_index_view s i.(inst_defined_types))
+      i.(inst_funcs) i.(inst_context).(tc_func_type_indices).
+  { unfold inst_typing in HIT. by remove_bools_options. }
+  have Indices' : all2 (instance_function_index_view s' i.(inst_defined_types))
+      i.(inst_funcs) i.(inst_context).(tc_func_type_indices).
+  { eapply all2_predicate_extension; last exact Indices.
+    move => address index View.
+    unfold instance_function_index_view in *.
+    destruct (lookup_func_defined_type s address) as [actual|] eqn:Actual;
+      last discriminate.
+    destruct (lookup_N (inst_defined_types i) index) as [expected|]; last discriminate.
+    rewrite (store_extension_native_function_identity _ _ _ _ HST Actual) Hregistry.
+    by apply defined_matches_prefix. }
   unfold inst_typing in HIT |- *.
-  rewrite Hvalid Hnew Functions' Tables' Globals' Elements' /=.
+  rewrite Hvalid Hnew Functions' Tables' Globals' Elements' Indices' /=.
   remove_bools_options.
   (* Memories *)
   eapply those_map_impl with (g := ext_mem_typing s') (r := limits_extension) in Hoption; last first.

@@ -6,10 +6,18 @@ import unittest
 from unittest.mock import patch
 
 from binary_wast import convert, forms
-from prepare_final_memory_const_binary import EXTENDED, select_sources
+from prepare_final_memory_const_binary import EXTENDED, root_projection, select_sources
 
 
 class ProfileTests(unittest.TestCase):
+    def test_inline_fields_are_one_existing_script_command(self):
+        record = root_projection(b'(func) (memory 0) (func (export "f"))')
+        self.assertEqual(record["source_forms"], 3)
+        self.assertEqual(record["retained_commands"], 1)
+        self.assertEqual([c["output_command"] for c in record["commands"]], [1, 1, 1])
+        record = root_projection(b'(module) (assert_return (invoke "f"))')
+        self.assertEqual(record["retained_commands"], 2)
+
     def test_nested_comments_do_not_have_line_comment_or_string_syntax(self):
         text = '(; " ;; (; nested ;) ;) (module) ;; ignored (\n(assert_return)'
         spans = [(a, b) for a, b, depth in forms(text) if depth == 0]

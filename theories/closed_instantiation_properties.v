@@ -282,6 +282,24 @@ Proof.
     by rewrite Expected defined_type_matches_refl.
 Qed.
 
+Lemma allocated_native_function_index_view s inst code signature address :
+  source_type_identitiesb s.(s_types) inst.(inst_defined_types)
+    inst.(inst_types) inst.(inst_defined_types) ->
+  lookup_function_type inst.(inst_types) code.(modfunc_type) = Some signature ->
+  lookup_N s.(s_funcs) address = Some (gen_func_instance code inst) ->
+  instance_function_index_view s inst.(inst_defined_types) address code.(modfunc_type).
+Proof.
+  move => Identities Function Lookup.
+  have Kind := Function.
+  apply lookup_function_type_kind in Kind as [declaration [Slot Composite]].
+  apply source_type_identitiesb_correct in Identities.
+  destruct (Forall2_lookup Identities Slot) as [id [Name _]].
+  unfold instance_function_index_view, lookup_func_defined_type.
+  rewrite Lookup /gen_func_instance Function /funcinst_defined_type.
+  unfold resolve_inst_type, lookup_N.
+  by rewrite Name defined_type_matches_refl.
+Qed.
+
 Lemma imported_function_views C old later names imports sources values actual expected :
   store_extension old later ->
   canonical_registry_valid later.(s_types) ->
@@ -325,6 +343,52 @@ Proof.
     apply/andP; split; last exact Rest.
     eapply checked_function_import_view; try eassumption.
     eapply store_extension_native_function_identity; eauto.
+Qed.
+
+Lemma imported_function_index_views old later names imports values actual expected :
+  store_extension old later ->
+  List.Forall2 (external_typing old) values actual ->
+  List.Forall2 (closed_import_subtyping later.(s_types)) actual expected ->
+  those (map (close_import_desc later.(s_types) names) (map imp_desc imports)) =
+    Some expected ->
+  all2 (instance_function_index_view later names) (ext_funcs values)
+    (imported_function_type_indices imports).
+Proof.
+  move => Extension Values. move: imports expected.
+  induction Values as [|value actual values actuals ValueHead ValueTail IH];
+    move => imports expected Matches Closed.
+  - inversion Matches; subst. destruct imports => //.
+    rewrite -those_those0 in Closed. simpl in Closed.
+    destruct (close_import_desc _ _ _); simpl in Closed; try discriminate.
+    destruct (those0 _); discriminate.
+  - destruct imports as [|imp imports]; first by simpl in Closed;
+      injection Closed as <-; inversion Matches.
+    rewrite -those_those0 in Closed. cbn [map those0] in Closed.
+    destruct (close_import_desc (s_types later) names (imp_desc imp))
+      as [expected_head|] eqn:Entry; last discriminate.
+    destruct (those0 (map (close_import_desc (s_types later) names)
+      (map imp_desc imports))) as [expected_tail|] eqn:Entries; last discriminate.
+    injection Closed as <-.
+    inversion Matches as [|actual_head expected0 actual_tail expected1 MatchHead MatchTail];
+      subst; clear Matches.
+    have TailClosed : those (map (close_import_desc (s_types later) names)
+        (map imp_desc imports)) = Some expected_tail.
+    { by rewrite -those_those0 Entries. }
+    have Rest := IH imports expected_tail MatchTail TailClosed.
+    destruct imp as [module_name item_name descriptor].
+    unfold external_typing, ext_typing in ValueHead.
+    destruct descriptor; destruct value; destruct actual; simpl in ValueHead;
+      try discriminate;
+      unfold close_import_desc in Entry; simpl in Entry;
+      remove_bools_options; subst; try congruence;
+      unfold closed_import_subtyping in MatchHead; simpl in MatchHead;
+      try discriminate; simpl in *; try exact Rest.
+    apply/andP; split; last exact Rest.
+    unfold instance_function_index_view.
+    erewrite store_extension_native_function_identity; eauto.
+    rewrite Hoption.
+    rewrite Hoption0 in MatchHead.
+    destruct (expand_function_type (s_types later) d); [exact MatchHead|discriminate].
 Qed.
 
 Lemma close_value_type_name_portability registry old names source closed :
@@ -999,7 +1063,7 @@ Qed.
 Definition source_context_memories (C : t_context) memories : t_context :=
   Build_t_context C.(tc_types) C.(tc_funcs) C.(tc_tables) memories
     C.(tc_globals) C.(tc_elems) C.(tc_datas) C.(tc_locals)
-    C.(tc_labels) C.(tc_return) C.(tc_refs) C.(tc_defined_types).
+    C.(tc_labels) C.(tc_return) C.(tc_refs) C.(tc_defined_types) C.(tc_func_type_indices).
 
 Lemma source_context_memories_typing C memories es tf :
   size memories = size C.(tc_mems) ->

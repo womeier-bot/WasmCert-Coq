@@ -123,15 +123,31 @@ command in every selected final file is retained. Whole-file version
 replacements are explicit; a superseded historical assertion is not counted as
 a passing final command. Unreplaced root files are copied without changes.
 The profile covers memory and final initializer files, **not all Wasm 3**.
+The original `inline-module.wast` has three text module fields grouped by the
+existing script frontend into one implicit module command. The manifest maps
+all three source forms to that one command rather than inflating its count.
 
 Script-only compatibility requirements are recorded without rewriting or
-removing commands. In particular, final `global.wast:659`, command 115, uses
+removing source commands. In particular, final `global.wast:659`, command 115, uses
 `(assert_return (invoke "get-elem" (i32.const 0)) (ref.null))`. The installed
-wasm 2.0.2 script frontend rejects the unannotated `(ref.null)` result;
-`(ref.null extern)` is accepted. The profile preserves the original result
-oracle, marks its source command with `script_frontend_requirement`, and does
-not count a crashed file's unreported commands as passes. This is a script
-frontend requirement, not permission to relax production binary validation.
+wasm 2.0.2 parser alone rejects the unannotated `(ref.null)` result.
+`Wast_binary_script` supplies width-preserving script directive dispatch,
+selectively reused from published `64533de`. Its legacy-parser carrier is
+never used as the oracle: the saved result positions match **only actual null
+references**, rejecting non-null values and mismatched result lengths/positions.
+Typed nulls and invocation arguments remain unchanged. Binary module
+definitions are validated without instantiation; instances use the stored
+validated source and fresh allocation. This does not extend text module syntax,
+and none of the memory64 width AST is imported.
+
+The profile preserves the original result oracle and marks the source command
+with `script_frontend_requirement`; a crash or missing summary is never a pass.
+The compatibility controls can be run independently:
+
+```sh
+python3 -B tests/binary_script_definitions.py \
+  _build/default/src/wasm_coq_interpreter.exe
+```
 
 Run the unchanged historical profiles separately:
 
