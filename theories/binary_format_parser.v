@@ -194,11 +194,21 @@ Definition parse_gc_heap_type {n} : byte_parser heap_type n :=
 Definition parse_supported_heap_type {n} : byte_parser heap_type n :=
   parse_gc_heap_type <|> (exact_byte x69 $> HT_exn) <|>
   (exact_byte x74 $> HT_noexn).
+Definition parse_source_abstract_heap_type {n} : byte_parser heap_type n :=
+  parse_supported_heap_type.
+
+Definition parse_source_heap_type {n} : byte_parser heap_type n :=
+  parse_source_abstract_heap_type <|> (HT_type <$> parse_heap_typeidx).
 
 Definition parse_reference_type {n} : byte_parser reference_type n :=
   (Ref_type true <$> (exact_byte x63 &> parse_supported_heap_type)) <|>
   (Ref_type false <$> (exact_byte x64 &> parse_supported_heap_type)) <|>
   (Ref_type true <$> parse_supported_heap_type).
+
+Definition parse_source_reference_type {n} : byte_parser reference_type n :=
+  (Ref_type true <$> (exact_byte x63 &> parse_source_heap_type)) <|>
+  (Ref_type false <$> (exact_byte x64 &> parse_source_heap_type)) <|>
+  (Ref_type true <$> parse_source_abstract_heap_type).
 
 Definition parse_value_type {n} : byte_parser value_type n :=
   T_num <$> parse_number_type <|>

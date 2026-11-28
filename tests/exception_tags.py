@@ -38,11 +38,13 @@ cases = [
     ("two-tags", types + section(13, bytes.fromhex("0200000000")), None),
     ("tag-before-global", types + tag + global_section, None),
     ("tag-after-memory", types + memory_section + tag, None),
-    ("unknown-type", tag, "Module type checking failure:invalid tag type"),
+    # Shared closing rejects invalid tag signatures before component checking;
+    # retain the exact validation-stage diagnostic and error exit assertion.
+    ("unknown-type", tag, "Module type checking failure:inconsistent closed module type signatures"),
     ("bad-type-index", types + section(13, bytes.fromhex("010001")),
-     "Module type checking failure:invalid tag type"),
+     "Module type checking failure:inconsistent closed module type signatures"),
     ("result-bearing-tag", section(1, bytes.fromhex("016000017f")) + tag,
-     "Module type checking failure:invalid tag type"),
+     "Module type checking failure:inconsistent closed module type signatures"),
     ("nonzero-attribute", types + section(13, bytes.fromhex("010100")),
      "error in parsing module"),
     ("truncated-tag", types + section(13, bytes.fromhex("0100")),
@@ -85,10 +87,10 @@ cases = [
      + section(2, bytes.fromhex("01016d01740400ffffffff10")), "error in parsing module"),
     ("import-tag-unknown-type", types
      + section(2, bytes.fromhex("01016d0174040001")),
-     "Module type checking failure:invalid module function or import references"),
+     "Module type checking failure:inconsistent closed module type signatures"),
     ("import-tag-result-bearing", section(1, bytes.fromhex("016000017f"))
      + section(2, bytes.fromhex("01016d0174040000")),
-     "Module type checking failure:invalid module function or import references"),
+     "Module type checking failure:inconsistent closed module type signatures"),
 ]
 
 exe = str(pathlib.Path(sys.argv[1]).resolve())

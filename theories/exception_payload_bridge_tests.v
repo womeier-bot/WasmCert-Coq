@@ -69,24 +69,36 @@ Proof. split; [reflexivity |]; repeat split; constructor. Qed.
 Definition source_indexed_null_payload : list value :=
   [VAL_ref (VAL_ref_null (HT_type 0))].
 
-Example canonical_equivalence_does_not_transport_source_payload_typing :
-  values_typing payload_bridge_store source_indexed_null_payload
-    payload_types_a = true /\
-  values_typing payload_bridge_store source_indexed_null_payload
+Example source_indexed_runtime_nulls_require_lowering :
+  values_typing payload_bridge_store payload_names_a source_indexed_null_payload
+    payload_types_a = false /\
+  values_typing payload_bridge_store payload_names_b source_indexed_null_payload
     payload_types_b = false.
 Proof. vm_compute. split; reflexivity. Qed.
 
-(** This tempting adapter is FALSE even for a typed store and a valid
-    registry with two checked source/closed identity maps. Therefore final
-    tag linking cannot use it to discharge catch payload preservation. *)
-Theorem source_payload_transport_counterexample :
-  ~ (forall fields,
-      values_typing payload_bridge_store fields payload_types_a = true ->
-      values_typing payload_bridge_store fields payload_types_b = true).
+(** The bridge lowers the source null to a runtime hierarchy-bottom null.
+    Distinct source indices close to the same canonical payload descriptor. *)
+Definition lowered_null_payload : list value :=
+  [VAL_ref (VAL_ref_null HT_nofunc)].
+
+Example production_payload_null_lowering :
+  lower_closed_null payload_registry (CH_defined (CT_def (Def_type 0 0))) =
+    Some (VAL_ref_null HT_nofunc).
+Proof. reflexivity. Qed.
+
+Example lowered_payload_has_both_checked_source_views :
+  closed_values_typing payload_bridge_store lowered_null_payload canonical_payload_types = true /\
+  values_typing payload_bridge_store payload_names_a lowered_null_payload payload_types_a = true /\
+  values_typing payload_bridge_store payload_names_b lowered_null_payload payload_types_b = true.
+Proof. vm_compute. repeat split; reflexivity. Qed.
+
+Theorem closed_payload_transport_across_checked_names :
+  forall fields,
+    values_typing payload_bridge_store payload_names_a fields payload_types_a =
+    values_typing payload_bridge_store payload_names_b fields payload_types_b.
 Proof.
-  intro Transport.
-  specialize (Transport source_indexed_null_payload eq_refl).
-  discriminate Transport.
+  intro fields. destruct fields as [|field fields]; first reflexivity.
+  destruct fields; reflexivity.
 Qed.
 
 End Host.

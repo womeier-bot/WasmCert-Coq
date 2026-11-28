@@ -93,21 +93,26 @@ All four contracts are globally closed, with no added axioms.
 
 ## Shared closed-payload handoff
 
-The GC-owned runtime classifier, expected-type closing and producer null
-lowering must supply the following semantic laws (names for pending judgments
-are schematic, not new EH definitions):
+The exact shared bridge at `3687537488d2c3eabbc7a6cb54f010caa5b0e558`
+supplies the runtime classifier, expected-type closing and producer null
+lowering. Its EH integration passes full serial build, forced tests and
+independent kernel validation, with **10/10 indexed probes** and **489/489
+official binary commands + 18 mapped text-only deferrals**.
 
 - Given `inst_typing s inst = Some C` and
   `close_function_type inst.(inst_defined_types) 0 (Tf ps []) =
   Some (Closed_ft cps [])`, the actual contextual payload-typing check in that
-  frame agrees with `closed_values_typing s fields cps`. This is **not** a law
-  about the current context-free `values_typing s fields ps`; the compiled
-  `source_payload_transport_counterexample` disproves that shortcut.
+  frame agrees with `closed_values_typing s fields cps`. The shared
+  `values_typing s names fields ps` now takes the actual module names. The
+  historical context-free counterexample is superseded: raw source-indexed
+  runtime nulls are rejected under both maps, production lowering produces a
+  hierarchy-bottom null, and `closed_payload_transport_across_checked_names`
+  checks transport through equal **closed** descriptors under distinct maps.
 - `store_extension s s' -> closed_values_typing s fields cps ->
   closed_values_typing s' fields cps`, with existing successful
   `expand_function_type` results stable under that extension.
 
-EH then owns the concrete tag and exception adaptation: resolve each tag's
+EH's concrete tag and exception adaptation resolves each tag's
 canonical `defined_type`, require expansion to `Closed_ft cps []`, type its
 exception fields with the shared judgment, and match expected/provided tag
 identities with `defined_type_equiv` in the same extended registry. This

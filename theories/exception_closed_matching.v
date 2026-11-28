@@ -3,7 +3,7 @@
     The indexed-payload bridge belongs to the GC-owned closed runtime wiring. *)
 From Wasm Require Import typing subtyping_properties gc_type_context
   gc_declaration_typing.
-From Stdlib Require Import List NArith.
+From Stdlib Require Import List NArith Lia.
 From mathcomp Require Import ssreflect ssrbool.
 Import ListNotations.
 Open Scope N_scope.
@@ -41,14 +41,27 @@ Proof.
   by rewrite value_subtyping_ref exception_closed_reference_match.
 Qed.
 
+Lemma exception_closed_defined_mismatch registry heap nullable use :
+  exception_heap heap ->
+  closed_value_matchesb registry (CV_ref true (CH_abstract heap))
+    (CV_ref nullable (CH_defined use)) = false.
+Proof.
+  destruct heap => //; destruct use as [index|id]; simpl;
+    try by destruct nullable.
+  all: unfold defined_heap_kind;
+    destruct (expand_defined_type registry id) as [declaration|]; simpl;
+    try by destruct nullable.
+  all: destruct (subtype_composite declaration); by destruct nullable.
+Qed.
+
 Section Host.
 Context `{hfc : host_function_class} `{memory : BlockUpdateMemory}.
 
 (** Actual allocated exception addresses have the same type check on either
     side of the shared source/closed boundary, including nullability. *)
-Theorem exception_address_closed_typing s address r :
+Theorem exception_address_closed_typing s names address r :
   exception_heap (ref_heap r) ->
-  value_typing s (VAL_ref (VAL_ref_exn address)) (T_ref r) =
+  value_typing s names (VAL_ref (VAL_ref_exn address)) (T_ref r) =
   match lookup_N s.(s_exns) address with
   | Some _ => closed_value_matchesb s.(s_types)
       (CV_ref false (CH_abstract HT_exn))
@@ -57,22 +70,27 @@ Theorem exception_address_closed_typing s address r :
   end.
 Proof.
   move => Kind.
-  unfold value_typing, typeof_value, typeof_ref.
-  destruct (lookup_N (s_exns s) address) => //=.
-  by destruct r as [nullable h]; destruct h, nullable.
+  destruct r as [nullable h]; destruct h; try discriminate.
+  all: unfold value_typing, closed_value_typing, typeof_closed_value, typeof_closed_ref;
+    destruct (lookup_N (s_exns s) address); reflexivity.
 Qed.
 
-Theorem exception_null_closed_typing s h r :
+Theorem exception_null_closed_typing s names h r :
   exception_heap h ->
-  value_typing s (VAL_ref (VAL_ref_null h)) (T_ref r) =
+  value_typing s names (VAL_ref (VAL_ref_null h)) (T_ref r) =
   closed_value_matchesb s.(s_types)
     (CV_ref true (CH_abstract h))
     (CV_ref (ref_nullable r) (CH_abstract (ref_heap r))).
 Proof.
   move => Kind.
-  unfold value_typing, typeof_value, typeof_ref => /=.
+  unfold value_typing, closed_value_typing, typeof_closed_value, typeof_closed_ref => /=.
   destruct h => //.
-  all: by destruct r as [nullable heap]; destruct heap, nullable.
+  all: destruct r as [nullable heap]; destruct heap, nullable; try reflexivity.
+  all: cbn [ref_nullable ref_heap close_heap_type].
+  all: destruct (close_type_index names 0 t) as [use|] eqn:Closed;
+    rewrite ?Closed; simpl; try reflexivity.
+  all: destruct use as [index|id]; simpl; try reflexivity;
+    try (destruct (defined_heap_kind (s_types s) id)); by rewrite Bool.andb_false_r.
 Qed.
 
 End Host.

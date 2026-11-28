@@ -10,19 +10,22 @@ Context `{hfc: host_function_class} `{memory: BlockUpdateMemory}.
 Definition tag_test_store : store_record :=
   {| s_funcs := []; s_tables := []; s_mems := []; s_globals := [];
      s_elems := []; s_datas := []; s_tags := [[T_num T_i32]]; s_exns := [];
-     s_types := []; s_tag_ids := [Def_type 0 0] |}.
+     s_types := [[Sub_type true [] (Comp_func (Closed_ft [CV_num T_i32] []))]];
+     s_tag_ids := [Def_type 0 0] |}.
 
 Definition tag_test_instance (addrs : list tagaddr) : moduleinst :=
   {| inst_types := []; inst_funcs := []; inst_tables := []; inst_mems := [];
      inst_globals := []; inst_elems := []; inst_datas := []; inst_exports := [];
-     inst_tags := addrs; inst_defined_types := [] |}.
+     inst_tags := addrs; inst_defined_types := [];
+     inst_context := Build_t_context [] [] [] [] [] [] [] [] [] None []
+       (map (fun _ => [T_num T_i32]) addrs) [] |}.
 
 Example tag_instance_context_contains_parameters :
   inst_typing tag_test_store (tag_test_instance [0%N]) =
   Some {| tc_types := []; tc_funcs := []; tc_tables := []; tc_mems := [];
           tc_globals := []; tc_elems := []; tc_datas := []; tc_locals := [];
           tc_labels := []; tc_return := None; tc_refs := [];
-          tc_tags := [[T_num T_i32]] |}.
+          tc_tags := [[T_num T_i32]]; tc_defined_types := [] |}.
 Proof. reflexivity. Qed.
 
 Example tag_instance_dangling_address_rejected :
@@ -37,7 +40,7 @@ Example exception_payload_has_tag_parameters :
   exninst_typing tag_test_store
     {| exninst_tag := 0%N;
        exninst_fields := [VAL_num (VAL_int32 Wasm_int.Int32.one)] |}.
-Proof. exists [T_num T_i32]; split; reflexivity. Qed.
+Proof. exists [CV_num T_i32]; split; reflexivity. Qed.
 
 Example exception_unknown_tag_rejected :
   ~ exninst_typing tag_test_store
@@ -58,7 +61,7 @@ Definition exception_ref_context : t_context :=
   {| tc_types := []; tc_funcs := []; tc_tables := []; tc_mems := [];
      tc_globals := []; tc_elems := []; tc_datas := []; tc_locals := [];
      tc_labels := []; tc_return := None; tc_refs := [];
-     tc_tags := [[T_num T_i32]] |}.
+     tc_tags := [[T_num T_i32]]; tc_defined_types := [] |}.
 
 Example catch_all_ref_produces_nonnull :
   b_e_type_checker exception_ref_context
@@ -70,6 +73,26 @@ Example catch_all_ref_produces_nonnull :
 Proof. vm_compute; reflexivity. Qed.
 
 End Host.
+
+(** Directed function subtyping is not tag equivalence. The child accepts a
+    wider exception argument than the parent; tag imports still need both
+    canonical directions. *)
+Definition tag_variance_registry : canonical_registry :=
+  [[Sub_type false [] (Comp_func
+      (Closed_ft [CV_ref true (CH_abstract HT_noexn)] []))];
+   [Sub_type true [CT_def (Def_type 0 0)] (Comp_func
+      (Closed_ft [CV_ref true (CH_abstract HT_exn)] []))]].
+
+Example tag_variance_registry_valid :
+  gc_declaration_typing.canonical_registry_validb tag_variance_registry = true.
+Proof. vm_compute; reflexivity. Qed.
+
+Example directed_exception_function_import_is_not_a_tag_import :
+  closed_import_subtyping tag_variance_registry
+    (CET_func (Def_type 1 0)) (CET_func (Def_type 0 0)) = true /\
+  closed_import_subtyping tag_variance_registry
+    (CET_tag (Def_type 1 0)) (CET_tag (Def_type 0 0)) = false.
+Proof. vm_compute; split; reflexivity. Qed.
 
 (** Source validation uses the combined imported/local tag index space.
     This is not an assertion that concrete tag import matching is enabled. *)
@@ -113,8 +136,15 @@ Example tag_import_unknown_type_rejected :
   module_import_desc_typer [] (MID_tag 0%N) = None.
 Proof. reflexivity. Qed.
 
+Definition mismatched_tag_identity_store : store_record :=
+  {| s_funcs := []; s_tables := []; s_mems := []; s_globals := [];
+     s_elems := []; s_datas := []; s_tags := [[T_num T_i32]]; s_exns := [];
+     s_types := [[Sub_type true [] (Comp_func (Closed_ft [] []))]];
+     s_tag_ids := [Def_type 0 0] |}.
+
 Example source_tag_caches_are_not_link_identities :
-  module_tag_imports_matching tag_test_store tag_import_export_module [EV_tag 0%N] = false.
+  module_tag_imports_matching mismatched_tag_identity_store
+    tag_import_export_module [EV_tag 0%N] = false.
 Proof. vm_compute. reflexivity. Qed.
 
 Example equal_source_indices_cannot_bypass_closed_payload_boundary :

@@ -82,12 +82,10 @@ let run projection =
               let equivalent = match actual, expected with
                 | Some a, Some e -> Extract.defined_type_equiv registry a e
                 | _ -> false in
-              let portable = match supplied,
-                Extract.module_import_desc_typer (List.concat m.Extract.mod_types) imp.Extract.imp_desc with
-                | Some (Extract.EV_tag address), Some (Extract.ET_tag expected_ps) ->
-                    (match at (!store).Extract.s_tags address with
-                     | Some actual_ps -> Extract.portable_tag_parameters actual_ps expected_ps
-                     | None -> false)
+               let portable = match actual, expected with
+                 | Some a, Some e ->
+                     Extract.closed_import_subtyping registry
+                       (Extract.CET_tag a) (Extract.CET_tag e)
                 | _ -> false in
               Some (`Assoc [
                 "source_type_index", `String (Z.to_string index);

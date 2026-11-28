@@ -48,7 +48,7 @@ Module Type Parametric_host.
 
   Axiom host_application_respect : forall hs s ts1 ts2 h vs hs' s' r,
       host_apply_pure hs s (Tf ts1 ts2) h vs = (hs', Some (s', r)) ->
-      result_types_agree s' ts2 r.
+       result_types_agree s' nil ts2 r.
 
 End Parametric_host.
 
@@ -72,6 +72,11 @@ Module Utility.
       Definition close_validated := close_and_validate_type_groups.
       Definition close_functions registry types :=
         close_and_validate_type_groups registry (function_type_groups types).
+      Definition close_reference := close_reference_type.
+      Definition close_table := close_table_type.
+      Definition close_global := close_global_type.
+      Definition close_import := close_import_desc.
+      Definition match_import := closed_import_subtyping.
       Definition composite_matches := closed_composite_matchesb.
       Definition close := close_type_groups.
       Definition expand := expand_defined_type.
@@ -216,6 +221,11 @@ Definition expand_function := expand_inst_function_type.
 Definition native_function_type := native_func_defined_type.
 Definition lookup_function_type := lookup_func_defined_type.
 Definition instance_context := inst_typing.
+Definition classify_reference := typeof_closed_ref.
+Definition classify_value := typeof_closed_value.
+Definition check_closed_value := closed_value_typing.
+Definition check_source_value := source_value_typing.
+Definition lower_null := lower_source_null.
 
 Definition empty_store_record : store_record := {|
     s_tag_ids := nil;
@@ -251,8 +261,8 @@ Definition invoke_extern (s: store_record) (ext: extern_value) (args: list value
   match ext with
   | EV_func fi =>
       match lookup_N s.(s_funcs) fi with
-      | Some (FC_func_native (Tf ts1 ts2) _ _) =>
-          if (those (map (typeof_value s) args) == Some ts1) then
+       | Some (FC_func_native (Tf ts1 ts2) inst _) =>
+           if values_typing s inst.(inst_defined_types) args ts1 then
             Some (v_to_e_list args ++ [::AI_invoke fi])%list
           else None
       | _ => None

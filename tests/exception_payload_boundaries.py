@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Real binary indexed-payload conformance probes, not golden failures.
 
-Every command is retained and must pass for exit 0. The positive indexed cases
-currently fail and remain reported failures pending shared runtime/parser
-handoff. No quoted-text input, reference engine execution or semantic rewrites.
+Every command is retained and must pass for exit 0. These exercise the shared
+canonical runtime/parser boundary. No quoted-text input, reference engine
+execution or semantic rewrites.
 """
 import argparse
 import hashlib

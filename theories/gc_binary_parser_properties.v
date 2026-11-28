@@ -230,6 +230,10 @@ Proof.
   - intro E; destruct E; destruct H; try destruct H; reflexivity.
 Qed.
 
+(** The shared abstract-reference fragment retains its exact suffix/error
+    contract. Source value/table/local/element positions use its indexed/EH
+    extension [parse_source_reference_type]; these theorems do not assert
+    that the larger grammar contains only abstract references. *)
 Theorem shared_reference_parser_correspondence bs :
   run_parse_prefix (fun _ => parse_reference_type) bs =
   decode_shared_reference bs.
