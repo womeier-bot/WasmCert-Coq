@@ -1856,8 +1856,24 @@ Proof.
          destruct Ordinary as [tn [Agree Subtype]].
          apply all2_rev in Matching. rewrite revK in Matching.
         exists tn; split; first exact Agree.
+         eapply bet_subtyping; last exact Subtype.
+         by eapply bet_struct_new; eauto.
+      + rewrite lookup_struct_type_reverse in Hoption.
+        destruct (type_update_fields_certificate Hupdate) as [inputs [Matching Ordinary]].
+        eapply type_update_agree_subtyping in Ordinary; eauto.
+        destruct Ordinary as [tn [Agree Subtype]].
+        apply all2_rev in Matching. simpl in Matching.
+        exists tn; split; first exact Agree.
         eapply bet_subtyping; last exact Subtype.
-        by eapply bet_struct_new; eauto.
+        by eapply bet_struct_get; eauto.
+      + rewrite lookup_struct_type_reverse in Hoption.
+        destruct (type_update_fields_certificate Hupdate) as [inputs [Matching Ordinary]].
+        eapply type_update_agree_subtyping in Ordinary; eauto.
+        destruct Ordinary as [tn [Agree Subtype]].
+        apply all2_rev in Matching. simpl in Matching.
+        exists tn; split; first exact Agree.
+        eapply bet_subtyping; last exact Subtype.
+        eapply bet_struct_set; eauto. by apply/eqP.
 Qed.
       
 Lemma tc_to_bet_list: forall C cts bes tm cts',
@@ -1978,6 +1994,22 @@ Proof.
          by rewrite /type_update consume_self. }
        rewrite Update.
        by unfold c_types_agree; simplify_tc_goal.
+     + rewrite lookup_struct_type_reverse H H0 H1.
+       have Matching := all2_rev H2.
+       have Update : type_update_fields <<rev inputs, false>>
+           [::struct_ref_type index] [::storage_value_type (field_storage descriptor)] =
+           Some <<[::storage_value_type (field_storage descriptor)], false>>.
+       { eapply type_update_fields_from_update; first exact Matching.
+         by rewrite /type_update consume_self. }
+       rewrite Update. by unfold c_types_agree; simplify_tc_goal.
+     + rewrite lookup_struct_type_reverse H H0 H1 eq_refl.
+       have Matching := all2_rev H2.
+       have Update : type_update_fields <<rev inputs, false>>
+           [::storage_value_type (field_storage descriptor); struct_ref_type index] nil =
+           Some <<nil, false>>.
+       { eapply type_update_fields_from_update; first exact Matching.
+         by rewrite /type_update consume_self. }
+       rewrite Update. by unfold c_types_agree; simplify_tc_goal.
 Qed.
       
 End Host.

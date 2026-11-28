@@ -515,6 +515,9 @@ Proof.
   { destruct values => //=.
     - by destruct v as [v|v|v]; destruct v.
     - by destruct values. }
+  all: destruct values => //=.
+  all: try by destruct v as [v|v|v]; destruct v.
+  all: by destruct values.
 Qed.
 
 Lemma reduce_trans_value hs1 s1 f1 v1 hs2 s2 f2 v2:
@@ -550,6 +553,7 @@ Proof.
     by eapply IHHred.
   }
   { by destruct values as [|value values] => //=; destruct value as [value|value|value]; destruct value. }
+  all: by destruct values as [|value values] => //=; destruct value as [value|value|value]; destruct value.
 Qed.
 
 Lemma reduce_trans_ref_func hs1 s1 f1 x hs2 s2 f2 v:
@@ -593,6 +597,7 @@ Proof.
     by eapply IHHred.
   }
   { by destruct values as [|value values] => //=; destruct value as [value|value|value]; destruct value. }
+  all: by destruct values as [|value values] => //=; destruct value as [value|value|value]; destruct value.
 Qed.
     
 Lemma reduce_trans_global_get hs s f hs' s' f' i v:

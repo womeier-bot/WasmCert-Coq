@@ -2860,6 +2860,7 @@ Proof.
     by eapply lfilled_not_nil; eauto.
   }
   intros. by destruct values.
+  all: intros; by destruct values.
 Qed.
 
 End Host.

@@ -249,6 +249,32 @@ Fixpoint check_single (C : t_context) (ct : option checker_type) (be : basic_ins
               else None
           | None => None
           end
+      | BI_struct_get signedness index field =>
+          match lookup_struct_type C.(tc_types) index with
+          | Some fields =>
+              match lookup_N fields field with
+              | Some descriptor =>
+                  if struct_read_valid descriptor.(field_storage) signedness then
+                    type_update_fields ts [::struct_ref_type index]
+                      [::storage_value_type descriptor.(field_storage)]
+                  else None
+              | None => None
+              end
+          | None => None
+          end
+      | BI_struct_set index field =>
+          match lookup_struct_type C.(tc_types) index with
+          | Some fields =>
+              match lookup_N fields field with
+              | Some descriptor =>
+                  if descriptor.(field_mutability) == MUT_var then
+                    type_update_fields ts
+                      [::storage_value_type descriptor.(field_storage); struct_ref_type index] nil
+                  else None
+              | None => None
+              end
+          | None => None
+          end
       | BI_ref_as_non_null => type_update_ref_as_non_null ts
       (* Parsing and dispatch are available, but accepting these instructions
          requires closed indexed function reference typing. Never substitute

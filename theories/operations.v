@@ -334,6 +334,14 @@ Definition default_vals (ts : seq value_type) : option (seq value) :=
 Definition struct_new_inputs default fields :=
   if default then nil else struct_field_types fields.
 
+Definition struct_ref_type index := T_ref (Ref_type true (HT_type index)).
+
+Definition struct_read_valid {V} (storage : storage_type V) (signedness : option sx) :=
+  match storage, signedness with
+  | ST_value _, None | ST_packed _, Some _ => true
+  | _, _ => false
+  end.
+
 Definition struct_new_valid default fields : bool :=
   if default then all (fun t => default_val t != None) (struct_field_types fields)
   else true.
@@ -995,6 +1003,102 @@ Definition interp_struct_new (s : store_record) inst default index values :
         else None
       else alloc_struct s id fields values
   | None => None
+  end.
+
+(* None denotes an invalid instruction/operand, Some None a null trap.
+   Signedness is present precisely for packed reads, never unpacked reads. *)
+Definition unpack_struct_field (storage : storage_type closed_value_type)
+    (signedness : option sx) (payload : value) : option value :=
+  match storage, signedness with
+  | ST_value _, None => Some payload
+  | ST_packed packed, Some signed =>
+      match payload with
+      | VAL_num (VAL_int32 bits) =>
+          let width := packed_field_width packed in
+          let low := Z.modulo (Wasm_int.Int32.unsigned bits) width in
+          let result := match signed with
+            | SX_U => low
+            | SX_S => if Z.ltb low (Z.div width 2) then low else (low - width)%Z
+            end in
+          Some (VAL_num (VAL_int32 (Wasm_int.Int32.repr result)))
+      | _ => None
+      end
+  | _, _ => None
+  end.
+
+Definition interp_struct_get (s : store_record) inst signedness index field ref :
+    option (option value) :=
+  match resolve_struct_type s inst index with
+  | Some (id, fields) =>
+      match lookup_N fields field with
+      | Some descriptor =>
+          match ref with
+          | VAL_ref_null _ => Some None
+          | VAL_ref_gc address =>
+              match lookup_N s.(s_gc) address with
+              | Some object =>
+                  if defined_type_matches s.(s_types) object.(gcinst_type) id then
+                    match lookup_N object.(gcinst_fields) field with
+                    | Some payload => option_map (@Some value)
+                        (unpack_struct_field descriptor.(field_storage) signedness payload)
+                    | None => None
+                    end
+                  else None
+              | None => None
+              end
+          | _ => None
+          end
+      | None => None
+      end
+  | None => None
+  end.
+
+Definition interp_struct_set (s : store_record) inst index field ref value :
+    option (option store_record) :=
+  match resolve_struct_type s inst index with
+  | Some (id, fields) =>
+      match lookup_N fields field with
+      | Some descriptor =>
+          match descriptor.(field_mutability) with
+          | MUT_const => None
+          | MUT_var =>
+              match ref with
+              | VAL_ref_null _ => Some None
+              | VAL_ref_gc address =>
+                  match lookup_N s.(s_gc) address with
+                  | Some object =>
+                      if defined_type_matches s.(s_types) object.(gcinst_type) id then
+                        match lookup_N object.(gcinst_fields) field,
+                            pack_field_value descriptor.(field_storage) value with
+                        | Some _, Some packed =>
+                            let updated := Build_gcinst object.(gcinst_type)
+                              object.(gcinst_mutabilities)
+                              (set_nth packed object.(gcinst_fields) (N.to_nat field) packed) in
+                            Some (Some (upd_s_gc s
+                              (set_nth updated s.(s_gc) (N.to_nat address) updated)))
+                        | _, _ => None
+                        end
+                      else None
+                  | None => None
+                  end
+              | _ => None
+              end
+          end
+      | None => None
+      end
+  | None => None
+  end.
+
+Definition interp_struct_get_operands s inst signedness index field values :=
+  match values with
+  | [::VAL_ref ref] => interp_struct_get s inst signedness index field ref
+  | _ => None
+  end.
+
+Definition interp_struct_set_operands s inst index field values :=
+  match values with
+  | [::VAL_ref ref; value] => interp_struct_set s inst index field ref value
+  | _ => None
   end.
 
 Definition upd_s_table (s : store_record) (ts: list tableinst) : store_record :=

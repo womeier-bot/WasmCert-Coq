@@ -207,9 +207,36 @@ under actual instance names, including defined references. This does not
 identify distinct source indices or equate expanded signatures. The source
 profile does not yet implement arbitrary declared-path/alias operand matching.
 
+### Main struct field access and mutation
+
+`BI_struct_get : option sx -> typeidx -> N -> basic_instruction` uses `None`
+for `struct.get` (subopcode 2), `Some SX_S` for `struct.get_s` (3), and
+`Some SX_U` for `struct.get_u` (4). `BI_struct_set` (5) takes the type index and
+field index. Both indices are checked u32s. Validation requires a struct
+declaration, an existing field, matching packed/unpacked read form, and mutable
+declaration for writes. Operands use the separate `consume_fields` matcher.
+
+`interp_struct_get_operands` and `interp_struct_set_operands` are the real main
+operational/certified-dispatch entry points. The reference is checked against
+the expected canonical declaration, not source-index or canonical-ID equality.
+`gc_struct_subtyping_properties.v` proves field-prefix compatibility along
+multi-edge declared paths: immutable fields are covariant; mutable fields have
+exactly equal storage types. Objects may have extra inherited fields.
+`gcinst_inherited_field` derives payload acceptance at the actual and expected
+closed descriptors. Packed reads sign/zero extend i8/i16; packed writes truncate.
+
+Writes replace the actual object's payload in `s_gc`, preserve its canonical
+identity and cached mutabilities, and preserve immutable/unrelated fields.
+`store_typing_struct_set_operands`, used by main reduction preservation, proves
+typing of the concrete updated store. Null references trap. Missing fields,
+wrong declaration kind and immutable writes are validation errors, not traps.
+Both main checker-reflection directions, certified interpreter failure
+exclusion, store/operand preservation, progress and extracted safety include
+these instructions.
+
 Allocating GC constructors are not routed through the existing pure constant
-evaluator. Stateful initializer support and struct access/mutation are separate
-remaining integrations; binary allocation support alone does not imply them.
+evaluator. Stateful initializer support remains unfinished; main struct
+instruction support does not imply allocating-constant or full GC support.
 
 ### Main reference tests and casts
 

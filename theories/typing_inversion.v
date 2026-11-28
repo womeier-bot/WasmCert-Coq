@@ -104,6 +104,21 @@ Definition be_principal_typing (C: t_context) (be: basic_instruction) (tf: instr
         lookup_struct_type C.(tc_types) index = Some fields /\
         struct_new_valid default fields /\
         all2 field_operand_matches inputs (struct_new_inputs default fields)
+  | BI_struct_get signedness index field =>
+      exists fields descriptor inputs,
+        tf = Tf inputs [::storage_value_type descriptor.(field_storage)] /\
+        lookup_struct_type C.(tc_types) index = Some fields /\
+        lookup_N fields field = Some descriptor /\
+        struct_read_valid descriptor.(field_storage) signedness /\
+        all2 field_operand_matches inputs [::struct_ref_type index]
+  | BI_struct_set index field =>
+      exists fields descriptor inputs,
+        tf = Tf inputs nil /\
+        lookup_struct_type C.(tc_types) index = Some fields /\
+        lookup_N fields field = Some descriptor /\
+        descriptor.(field_mutability) = MUT_var /\
+        all2 field_operand_matches inputs
+          [::struct_ref_type index; storage_value_type descriptor.(field_storage)]
   | BI_ref_as_non_null =>
       exists t, tf = (Tf [::t] [::t]) /\ is_ref_t t
   | BI_call_ref _ | BI_return_call_ref _ => False

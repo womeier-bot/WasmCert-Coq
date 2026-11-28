@@ -2233,6 +2233,10 @@ Proof.
     unfold inst_match. rewrite Context.
     unfold closed_inst_match; simpl. by repeat rewrite eq_refl.
   - by eapply interp_struct_new_extension; eauto.
+  - destruct result as [later|]; last exact (store_extension_same _).
+    unfold interp_struct_set_operands in H.
+    destruct values as [|[number|vector|ref] [|value [|extra rest]]]; try discriminate.
+    by eapply interp_struct_set_extension; eauto.
 Qed.
     
 Lemma store_typing_gc_allocation s later object :
@@ -2250,6 +2254,66 @@ Proof.
   apply List.Forall_app. split.
   - by eapply gcinsts_extension; eauto.
   - by constructor; [|constructor].
+Qed.
+
+Lemma store_typing_gc_replace s address object updated :
+  store_typing s ->
+  lookup_N (s_gc s) address = Some object ->
+  gc_extension object updated ->
+  gcinst_typing s updated ->
+  store_typing
+    (upd_s_gc s (set_nth updated (s_gc s) (N.to_nat address) updated)).
+Proof.
+  move => Store Lookup Extension Object.
+  have StoreExtension := gc_store_replace_extension Lookup Extension.
+  have UpdatedTyped := gcinst_typing_extension StoreExtension Object.
+  have Bound := nth_error_Some_length Lookup.
+  unfold store_typing in *; destruct s; simpl in *.
+  destruct Store as [Types [Functions [Tables [Memories [Globals [Elements [Data Objects]]]]]]].
+  resolve_store_typing.
+  eapply Forall_set; [|exact UpdatedTyped|by apply/ltP].
+  by eapply gcinsts_extension; eauto.
+Qed.
+
+Lemma store_typing_struct_set s inst index field address value later
+    id fields descriptor :
+  store_typing s ->
+  resolve_struct_type s inst index = Some (id, fields) ->
+  lookup_N fields field = Some descriptor ->
+  closed_value_typing s value
+    (closed_storage_value_type (field_storage descriptor)) ->
+  interp_struct_set s inst index field (VAL_ref_gc address) value = Some (Some later) ->
+  store_typing later.
+Proof.
+  move => Store Runtime Field Value Written.
+  destruct (interp_struct_set_payload Store Runtime Field Value Written)
+    as [object [updated [Lookup [World [Extension Typed]]]]].
+  subst later. by eapply store_typing_gc_replace; eauto.
+Qed.
+
+Lemma store_typing_struct_set_operands s inst C index field fields descriptor values later :
+  store_typing s ->
+  inst_typing s inst = Some C ->
+  lookup_struct_type (tc_types C) index = Some fields ->
+  lookup_N fields field = Some descriptor ->
+  closed_operands_typing s values (interpret_operand_results (inst_defined_types inst)
+    [::struct_ref_type index; storage_value_type (field_storage descriptor)]) ->
+  interp_struct_set_operands s inst index field values = Some (Some later) ->
+  store_typing later.
+Proof.
+  move => Store Instance Struct Field Values Written.
+  destruct (inst_struct_field_agreement Instance Struct Field)
+    as [id [closed_fields [closed_descriptor [declaration
+      [Identity [Expanded [Kind [Runtime [Closed Lookup]]]]]]]]].
+  unfold interp_struct_set_operands in Written.
+  destruct values as [|[number|vector|ref] [|value [|extra rest]]]; try discriminate.
+  cbn [interpret_operand_results List.map closed_operands_typing] in Values.
+  rewrite (closed_field_operand Closed) in Values.
+  move/andP: Values => [_ /andP [Typed _]].
+  destruct ref; try (unfold interp_struct_set in Written;
+    rewrite Runtime Lookup in Written; destruct (field_mutability closed_descriptor);
+    discriminate).
+  by eapply store_typing_struct_set; eauto.
 Qed.
 
 Lemma store_typing_reduce: forall s f es s' f' es' C C' tf hs hs',
@@ -2377,6 +2441,17 @@ Proof.
       as [type [object [Identity [World [Ref [Object Result]]]]]].
     eapply store_typing_gc_allocation; [exact HST| |exact World|exact Object].
     by eapply interp_struct_new_extension; eauto.
+  - destruct result as [later|]; last exact HST.
+    have Written := H.
+    unfold interp_struct_set_operands in H.
+    destruct values as [|[number|vector|ref] [|value [|extra rest]]]; try discriminate.
+    destruct (inst_match_source_metadata Hmatch HSourceContext) as [Types Names].
+    rewrite Types in Hconjl0.
+    destruct (struct_operand_composition (values := [::VAL_ref ref; value])
+      (store_typing_canonical_registry _ HST)
+      Hconjr0 ltac:(reflexivity) H2_values H1_values Htisub) as [_ Accepted].
+    rewrite Names (inst_typing_defined_types HIT) in Accepted.
+    by eapply store_typing_struct_set_operands; eauto.
 Qed.
     
 Lemma inst_typing_reduce: forall hs s f es hs' s' f' es' C C' tf,
@@ -2492,6 +2567,8 @@ Proof.
   - destruct (lfill_singleton_invert H x) as [[? Hlheq] [-> ->]] => //.
     by apply IHHreduce.
   - by destruct ref.
+  - destruct result as [value|] => //; by destruct value as [value|value|value]; destruct value.
+  - by destruct result.
 Qed.
 
 Lemma r_return_call_indirect_invert: forall hs s f v x y hs' s' f' a,
@@ -2511,6 +2588,8 @@ Proof.
     + destruct v as [v|v|v] => //=; by destruct v as [v|v|v|v|v] => //=.
     + by apply IHHreduce.
   - by destruct ref.
+  - destruct result as [value|] => //; by destruct value as [value|value|value]; destruct value.
+  - by destruct result.
 Qed.
   
 (* Main preservation lemma *)
@@ -3197,6 +3276,49 @@ Proof.
       [::v_to_e (VAL_ref ref)] (Closed_ft nil
         [::CO_value (CV_ref false (CH_defined (CT_def type)))])).
     by apply et_value_typing.
+  - (* Struct read: inherit the field descriptor along the canonical path. *)
+    fold_closed_subtyping.
+    destruct result as [read|]; last by apply ety_trap.
+    have Read := H.
+    unfold interp_struct_get_operands in H.
+    destruct values as [|[number|vector|ref] [|extra rest]]; try discriminate.
+    have Match := inst_match_updates tlocs lab ret Hclose1.
+    destruct (inst_match_source_metadata Match HSourceContext) as [Types Names].
+    rewrite Types in Hconjl0.
+    destruct (struct_operand_composition (values := [::VAL_ref ref])
+      (outputs := [::storage_value_type (field_storage extr0)])
+      (store_typing_canonical_registry _ HST1) Hconjr0 ltac:(reflexivity)
+      H2_values H1_values Htisub) as [Principal Accepted].
+    rewrite Names (inst_typing_defined_types HIT1) in Accepted.
+    destruct (interp_struct_get_operands_total HST1 HIT1 Hconjl0 Hconjl1 Hconjl2 Accepted)
+      as [result [Computed Typed]].
+    rewrite Read in Computed. injection Computed as <-.
+    rewrite Names (inst_typing_defined_types HIT1) in Principal.
+    cbn [interpret_operand_results List.map] in Principal.
+    remember (interpret_operand_type (inst_defined_types (f_inst f))
+      (storage_value_type (field_storage extr0))) as operand eqn:Operand.
+    destruct operand as [concrete|]; last discriminate.
+    eapply ety_subtyping; last exact Principal.
+    change (e_typing s (upd_local_label_return base' tlocs lab ret)
+      [::v_to_e read] (Closed_ft nil [::CO_value concrete])).
+    by apply et_value_typing.
+  - (* Mutable write has no result; its actual store change is typed above. *)
+    fold_closed_subtyping.
+    destruct result as [later|]; last by apply ety_trap.
+    have Written := H.
+    unfold interp_struct_set_operands in H.
+    destruct values as [|[number|vector|ref] [|value [|extra rest]]]; try discriminate.
+    have Match := inst_match_updates tlocs lab ret Hclose1.
+    destruct (inst_match_source_metadata Match HSourceContext) as [Types Names].
+    destruct (struct_operand_composition (values := [::VAL_ref ref; value])
+      (outputs := nil)
+      (store_typing_canonical_registry _ HST1) Hconjr0 ltac:(reflexivity)
+      H2_values H1_values Htisub) as [Principal Accepted].
+    cbn [interpret_operand_results List.map] in Principal.
+    have Extension := interp_struct_set_extension HST1 H.
+    destruct (store_extension_type_groups Extension) as [suffix Prefix].
+    eapply ety_subtyping; first apply ety_empty.
+    rewrite Prefix. by apply closed_instr_subtyping_prefix.
 Qed.
 
 Theorem t_preservation: forall s f es s' f' es' ts hs hs',

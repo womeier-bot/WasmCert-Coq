@@ -269,6 +269,11 @@ Fixpoint binary_of_be (be : basic_instruction) : list byte :=
         binary_of_heap_type target.(ref_heap)
   | BI_struct_new default index =>
       xfb :: (if default then x01 else x00) :: binary_of_u32 index
+  | BI_struct_get signedness index field =>
+      xfb :: (match signedness with None => x02 | Some SX_S => x03 | Some SX_U => x04 end) ::
+        (binary_of_u32 index ++ binary_of_u32 field)
+  | BI_struct_set index field =>
+      xfb :: x05 :: (binary_of_u32 index ++ binary_of_u32 field)
                         
   | BI_drop => x1a :: nil
   | BI_select None => x1b :: nil

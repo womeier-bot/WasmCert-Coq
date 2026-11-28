@@ -753,6 +753,17 @@ Inductive reduce : host_state -> store_record -> frame -> list administrative_in
       reduce hs s f
         (v_to_e_list values ++ [::AI_basic (BI_struct_new default index)])
         hs later f [::$V (VAL_ref ref)]
+  | r_struct_get : forall hs s f signedness index field values result,
+      interp_struct_get_operands s f.(f_inst) signedness index field values = Some result ->
+      reduce hs s f
+        (v_to_e_list values ++ [::AI_basic (BI_struct_get signedness index field)])
+        hs s f (match result with Some value => [::$V value] | None => [::AI_trap] end)
+  | r_struct_set : forall hs s f index field values result,
+      interp_struct_set_operands s f.(f_inst) index field values = Some result ->
+      reduce hs s f
+        (v_to_e_list values ++ [::AI_basic (BI_struct_set index field)])
+        hs (match result with Some later => later | None => s end) f
+        (match result with Some _ => nil | None => [::AI_trap] end)
   .
 
 Definition reduce_tuple hs_s_f_es hs'_s'_f'_es' : Prop :=

@@ -2,9 +2,10 @@
    concrete store allocation. No source type index is a heap address or ID. *)
 From mathcomp Require Import ssreflect ssrbool ssrnat eqtype seq.
 From Stdlib Require Import List NArith ZArith Lia.
-From Wasm Require Import typing properties subtyping_properties gc_type_context gc_type_context_properties
+From Wasm Require Import typing properties subtyping_properties gc_types gc_type_context gc_type_context_properties
   gc_declaration_typing gc_declaration_typing_properties gc_closed_runtime_properties
   gc_runtime_type_properties gc_function_subtyping_properties
+  gc_struct_subtyping_properties
   closed_typing_properties closed_operand_properties closed_source_translation.
 Set Implicit Arguments.
 Unset Strict Implicit.
@@ -468,6 +469,531 @@ Proof.
   simpl.
   have Closed := close_type_index_prior _ 0 _ _ Bound Resolved.
   by rewrite Closed.
+Qed.
+
+Lemma closed_field_read_acceptance s value actual expected :
+  canonical_registry_valid (s_types s) ->
+  closed_field_matches (s_types s) actual expected ->
+  closed_value_validb (s_types s)
+    (closed_storage_value_type (field_storage expected)) ->
+  closed_value_typing s value (closed_storage_value_type (field_storage actual)) ->
+  closed_value_typing s value (closed_storage_value_type (field_storage expected)).
+Proof.
+  move => Registry Matching Valid Typed.
+  inversion Matching; subst; last exact Typed.
+  match goal with
+  | Storage : storage_matches _ _ _ |- _ => inversion Storage; subst
+  end.
+  - eapply closed_value_typing_subsumption; eauto.
+    apply closed_value_matchesb_correct; [exact (proj1 (proj2 Registry))|assumption].
+  - exact Typed.
+Qed.
+
+Lemma all2_field_lookup s values fields index field :
+  all2 (fun value field => closed_value_typing s value
+    (closed_storage_value_type (field_storage field))) values fields ->
+  List.nth_error fields index = Some field ->
+  exists value, List.nth_error values index = Some value /\
+    closed_value_typing s value (closed_storage_value_type (field_storage field)).
+Proof.
+  move: values index.
+  induction fields as [|head fields IH]; move => [|value values] index Typed Lookup;
+    simpl in Typed; try discriminate.
+  - by destruct index.
+  - move/andP: Typed => [Head Tail].
+    destruct index as [|index].
+    + simpl in Lookup. injection Lookup as <-. by exists value.
+    + exact (IH values index Tail Lookup).
+Qed.
+
+(* A read is checked against the instruction's expected canonical declaration,
+   while the actual object's field comes from its potentially strict subtype. *)
+Lemma gcinst_inherited_field s object expected declaration fields index field :
+  store_typing s ->
+  gcinst_typing s object ->
+  defined_type_matches (s_types s) (gcinst_type object) expected = true ->
+  expand_defined_type (s_types s) expected = Some declaration ->
+  subtype_composite declaration = Comp_struct fields ->
+  List.nth_error fields index = Some field ->
+  exists actual_field value,
+    List.nth_error (gcinst_fields object) index = Some value /\
+    closed_field_matches (s_types s) actual_field field /\
+    closed_value_typing s value
+      (closed_storage_value_type (field_storage actual_field)) /\
+    closed_value_typing s value
+      (closed_storage_value_type (field_storage field)).
+Proof.
+  move => Store Object Matches Expanded Kind Lookup.
+  have Registry := store_typing_canonical_registry _ Store.
+  destruct (defined_struct_matches_fields _ _ _ _ _ Registry Matches Expanded Kind)
+    as [actual_declaration [actual_fields [Actual [ActualKind Fields]]]].
+  destruct (struct_matched_field_lookup _ _ _ _ _ Fields Lookup)
+    as [actual_field [ActualLookup FieldMatch]].
+  unfold gcinst_typing in Object. rewrite Actual ActualKind in Object.
+  move/andP: Object => [Mutabilities Payload].
+  destruct (all2_field_lookup Payload ActualLookup) as [value [Value Typed]].
+  exists actual_field, value. repeat split; try assumption.
+  eapply closed_field_read_acceptance; eauto.
+  have Valid := expanded_struct_field_valid Registry Expanded Kind.
+  apply List.Forall_forall with (x := field) in Valid; first exact Valid.
+  by eapply List.nth_error_In; eauto.
+Qed.
+
+Lemma gc_fields_set_mutable mutabilities values index old packed :
+  List.nth_error mutabilities index = Some MUT_var ->
+  List.nth_error values index = Some old ->
+  gc_fields_extension mutabilities values (set_nth packed values index packed).
+Proof.
+  move: values index.
+  induction mutabilities as [|mut mutabilities IH]; move => [|value values] [|index]
+    Mutable Value; simpl in Mutable, Value; try discriminate.
+  - injection Mutable as ->. by rewrite /= gc_fields_extension_refl.
+  - simpl. rewrite eq_refl.
+    destruct mut; simpl; rewrite ?eq_refl /=; exact (IH values index Mutable Value).
+Qed.
+
+Lemma gc_objects_update_extension objects index old updated :
+  List.nth_error objects index = Some old ->
+  gc_extension old updated ->
+  all2 gc_extension objects (set_nth updated objects index updated).
+Proof.
+  move: objects. induction index as [|index IH]; move => [|object objects] Lookup Extension;
+    simpl in Lookup; try discriminate.
+  - injection Lookup as <-. by rewrite /= Extension all2_gc_extension_same.
+  - by rewrite /= gc_extension_refl /= (IH objects Lookup Extension).
+Qed.
+
+Lemma gcinst_write_extension object index old packed :
+  List.nth_error (gcinst_mutabilities object) index = Some MUT_var ->
+  List.nth_error (gcinst_fields object) index = Some old ->
+  gc_extension object
+    (Build_gcinst (gcinst_type object) (gcinst_mutabilities object)
+      (set_nth packed (gcinst_fields object) index packed)).
+Proof.
+  move => Mutable Lookup. rewrite /gc_extension /= !eq_refl /=.
+  by eapply gc_fields_set_mutable; eauto.
+Qed.
+
+Lemma gcinst_write_typed s object fields declaration index descriptor packed :
+  expand_defined_type (s_types s) (gcinst_type object) = Some declaration ->
+  subtype_composite declaration = Comp_struct fields ->
+  List.nth_error fields index = Some descriptor ->
+  gcinst_typing s object ->
+  closed_value_typing s packed
+    (closed_storage_value_type (field_storage descriptor)) ->
+  gcinst_typing s
+    (Build_gcinst (gcinst_type object) (gcinst_mutabilities object)
+      (set_nth packed (gcinst_fields object) index packed)).
+Proof.
+  move => Expanded Kind Lookup Object Typed.
+  unfold gcinst_typing in *. rewrite Expanded Kind in Object.
+  rewrite /= Expanded Kind.
+  move/andP: Object => [Metadata Payload].
+  rewrite Metadata /=.
+  by eapply all2_set_nth1; eauto.
+Qed.
+
+Lemma gcinst_inherited_mutable_field s object expected declaration fields index storage :
+  store_typing s ->
+  gcinst_typing s object ->
+  defined_type_matches (s_types s) (gcinst_type object) expected = true ->
+  expand_defined_type (s_types s) expected = Some declaration ->
+  subtype_composite declaration = Comp_struct fields ->
+  List.nth_error fields index =
+    Some {| field_mutability := MUT_var; field_storage := storage |} ->
+  exists actual_declaration actual_fields,
+    expand_defined_type (s_types s) (gcinst_type object) = Some actual_declaration /\
+    subtype_composite actual_declaration = Comp_struct actual_fields /\
+    List.nth_error actual_fields index =
+      Some {| field_mutability := MUT_var; field_storage := storage |} /\
+    List.nth_error (gcinst_mutabilities object) index = Some MUT_var.
+Proof.
+  move => Store Object Matches Expanded Kind Lookup.
+  have Registry := store_typing_canonical_registry _ Store.
+  destruct (defined_struct_matches_fields _ _ _ _ _ Registry Matches Expanded Kind)
+    as [actual_declaration [actual_fields [Actual [ActualKind Fields]]]].
+  destruct (struct_matched_field_lookup _ _ _ _ _ Fields Lookup)
+    as [actual_field [ActualLookup Matching]].
+  have Invariant := matched_mutable_field_invariant _ _ _ Matching.
+  subst actual_field.
+  exists actual_declaration, actual_fields. repeat split; try assumption.
+  unfold gcinst_typing in Object. rewrite Actual ActualKind in Object.
+  move/andP: Object => [/eqP Metadata _].
+  rewrite Metadata List.nth_error_map ActualLookup. reflexivity.
+Qed.
+
+Lemma unpack_struct_field_total s storage signedness payload :
+  closed_value_typing s payload (closed_storage_value_type storage) ->
+  (match storage, signedness with
+   | ST_value _, None | ST_packed _, Some _ => true
+   | _, _ => false
+   end) ->
+  exists value, unpack_struct_field storage signedness payload = Some value /\
+    closed_value_typing s value (closed_storage_value_type storage).
+Proof.
+  destruct storage as [type|packed], signedness as [signed|]; simpl;
+    move => Typed Valid; try discriminate.
+  - by exists payload.
+  - destruct payload as [[n|n|n|n]|vector|ref];
+      unfold closed_value_typing in Typed; simpl in Typed; try discriminate.
+    + eexists. split; first reflexivity. by unfold closed_value_typing; simpl.
+    + destruct (typeof_closed_ref s ref); by simpl in Typed; rewrite ?andbF in Typed.
+Qed.
+
+Lemma interp_struct_get_inherited s inst signedness index field id fields
+    declaration descriptor address object :
+  store_typing s ->
+  resolve_struct_type s inst index = Some (id, fields) ->
+  expand_defined_type (s_types s) id = Some declaration ->
+  subtype_composite declaration = Comp_struct fields ->
+  lookup_N fields field = Some descriptor ->
+  lookup_N (s_gc s) address = Some object ->
+  gcinst_typing s object ->
+  defined_type_matches (s_types s) (gcinst_type object) id = true ->
+  (match field_storage descriptor, signedness with
+   | ST_value _, None | ST_packed _, Some _ => true
+   | _, _ => false
+   end) ->
+  exists value,
+    interp_struct_get s inst signedness index field (VAL_ref_gc address) =
+      Some (Some value) /\
+    closed_value_typing s value (closed_storage_value_type (field_storage descriptor)).
+Proof.
+  move => Store Runtime Expanded Kind Field Object Typed Matches Valid.
+  destruct (gcinst_inherited_field Store Typed Matches Expanded Kind Field)
+    as [actual_field [payload [Payload [Matching [Actual Expected]]]]].
+  have Valid' :
+    (match field_storage descriptor with
+     | ST_value _ => fun signedness : option sx =>
+         match signedness with Some _ => false | None => true end
+     | ST_packed _ => fun signedness : option sx =>
+         match signedness with Some _ => true | None => false end
+     end signedness).
+  { by destruct (field_storage descriptor). }
+  destruct (unpack_struct_field_total (signedness := signedness) Expected Valid')
+    as [value [Read Accepted]].
+  exists value. split; last exact Accepted.
+  by rewrite /interp_struct_get Runtime Field Object Matches /lookup_N Payload Read.
+Qed.
+
+Lemma gc_store_replace_extension s address object updated :
+  lookup_N (s_gc s) address = Some object ->
+  gc_extension object updated ->
+  store_extension s
+    (upd_s_gc s (set_nth updated (s_gc s) (N.to_nat address) updated)).
+Proof.
+  move => Object Updated.
+  have Related := gc_objects_update_extension Object Updated.
+  have Length := all2_size Related.
+  unfold store_extension, upd_s_gc; simpl.
+  have Same := store_extension_same s.
+  unfold store_extension in Same.
+  apply/andP. split; first by move/andP: Same => [Old _].
+  unfold component_extension.
+  rewrite !length_is_size Length leqnn /= take_size.
+  exact Related.
+Qed.
+
+Lemma interp_struct_set_extension s inst index field ref value later :
+  store_typing s ->
+  interp_struct_set s inst index field ref value = Some (Some later) ->
+  store_extension s later.
+Proof.
+  move => Store.
+  unfold interp_struct_set.
+  destruct (resolve_struct_type s inst index) as [[id fields]|] eqn:Runtime;
+    last discriminate.
+  have Expanded : exists declaration,
+      expand_defined_type (s_types s) id = Some declaration /\
+      subtype_composite declaration = Comp_struct fields.
+  { unfold resolve_struct_type in Runtime.
+    destruct (resolve_inst_type inst index); last discriminate.
+    destruct (expand_defined_type (s_types s) d) as [declaration|] eqn:Expanded;
+      last discriminate.
+    destruct (subtype_composite declaration) eqn:Kind; try discriminate.
+    injection Runtime as <- <-. by exists declaration. }
+  destruct Expanded as [declaration [Expanded Kind]].
+  destruct (lookup_N fields field) as [[mut storage]|] eqn:Field; last discriminate.
+  destruct mut; first discriminate.
+  destruct ref as [heap|function|external|bits|address]; try discriminate.
+  destruct (lookup_N (s_gc s) address) as [object|] eqn:Object; last discriminate.
+  destruct (defined_type_matches (s_types s) (gcinst_type object) id) eqn:Matches;
+    last discriminate.
+  destruct (lookup_N (gcinst_fields object) field) as [old|] eqn:Payload;
+    last discriminate.
+  cbn [field_storage].
+  destruct (pack_field_value storage value) as [packed|]; last discriminate.
+  move => [<-].
+  have ObjectTyped : gcinst_typing s object.
+  { unfold store_typing in Store. destruct s; simpl in *.
+    destruct Store as [_ [_ [_ [_ [_ [_ [_ Objects]]]]]]].
+    apply List.Forall_forall with (x := object) in Objects; first exact Objects.
+    by eapply List.nth_error_In; eauto. }
+  destruct (gcinst_inherited_mutable_field Store ObjectTyped Matches Expanded Kind Field)
+    as [actual_declaration [actual_fields [Actual [ActualKind [ActualField Mutable]]]]].
+  eapply gc_store_replace_extension; first exact Object.
+  by eapply gcinst_write_extension; eauto.
+Qed.
+
+Lemma closed_struct_reference_shape s ref id declaration fields :
+  store_typing s ->
+  expand_defined_type (s_types s) id = Some declaration ->
+  subtype_composite declaration = Comp_struct fields ->
+  closed_value_typing s (VAL_ref ref) (CV_ref true (CH_defined (CT_def id))) ->
+  (exists heap, ref = VAL_ref_null heap) \/
+  (exists address object, ref = VAL_ref_gc address /\
+    lookup_N (s_gc s) address = Some object /\
+    defined_type_matches (s_types s) (gcinst_type object) id = true).
+Proof.
+  move => Store Expanded Kind Typed.
+  have Registry := store_typing_canonical_registry _ Store.
+  destruct ref as [heap|address|external|bits|address].
+  - left. by exists heap.
+  - unfold closed_value_typing, typeof_closed_value, typeof_closed_ref in Typed.
+    destruct (lookup_N (s_funcs s) address) as [function|] eqn:Function.
+    2: { unfold lookup_func_defined_type in Typed. by rewrite Function in Typed. }
+    destruct (store_typing_function_expansion_agreement _ _ _ Store Function)
+      as [actual [signature [Identity [Closed FunctionExpanded]]]].
+    rewrite Identity /= in Typed.
+    move/andP: Typed => [_ Matches].
+    destruct (defined_struct_matches_fields _ _ _ _ _ Registry Matches Expanded Kind)
+      as [actual_declaration [actual_fields [Actual [ActualKind _]]]].
+    unfold expand_function_type in FunctionExpanded.
+    by rewrite Actual ActualKind in FunctionExpanded.
+  - unfold closed_value_typing, typeof_closed_value, typeof_closed_ref in Typed.
+    simpl in Typed.
+    destruct (defined_heap_kind (s_types s) id); by simpl in Typed; rewrite ?andbF in Typed.
+  - unfold closed_value_typing, typeof_closed_value, typeof_closed_ref in Typed.
+    simpl in Typed.
+    destruct (defined_heap_kind (s_types s) id); by simpl in Typed; rewrite ?andbF in Typed.
+  - unfold closed_value_typing, typeof_closed_value, typeof_closed_ref in Typed.
+    destruct (lookup_N (s_gc s) address) as [object|] eqn:Object; last discriminate.
+    simpl in Typed. move/andP: Typed => [_ Matches].
+    right. by exists address, object.
+Qed.
+
+Lemma interp_struct_set_payload s inst index field address value later
+    id fields descriptor :
+  store_typing s ->
+  resolve_struct_type s inst index = Some (id, fields) ->
+  lookup_N fields field = Some descriptor ->
+  closed_value_typing s value
+    (closed_storage_value_type (field_storage descriptor)) ->
+  interp_struct_set s inst index field (VAL_ref_gc address) value = Some (Some later) ->
+  exists object updated,
+    lookup_N (s_gc s) address = Some object /\
+    later = upd_s_gc s (set_nth updated (s_gc s) (N.to_nat address) updated) /\
+    gc_extension object updated /\
+    gcinst_typing s updated.
+Proof.
+  move => Store Runtime Field Value Written.
+  have Extension := interp_struct_set_extension Store Written.
+  have Expanded : exists declaration,
+      expand_defined_type (s_types s) id = Some declaration /\
+      subtype_composite declaration = Comp_struct fields.
+  { unfold resolve_struct_type in Runtime.
+    destruct (resolve_inst_type inst index); last discriminate.
+    destruct (expand_defined_type (s_types s) d) as [declaration|] eqn:Expanded;
+      last discriminate.
+    destruct (subtype_composite declaration) eqn:Kind; try discriminate.
+    injection Runtime as <- <-. by exists declaration. }
+  destruct Expanded as [declaration [Expanded Kind]].
+  unfold interp_struct_set in Written. rewrite Runtime Field in Written.
+  destruct descriptor as [mut storage]. simpl in Written, Value, Field.
+  destruct mut; first discriminate.
+  destruct (lookup_N (s_gc s) address) as [object|] eqn:Object; last discriminate.
+  destruct (defined_type_matches (s_types s) (gcinst_type object) id) eqn:Matches;
+    last discriminate.
+  destruct (lookup_N (gcinst_fields object) field) as [old|] eqn:Payload;
+    last discriminate.
+  destruct (pack_field_value_total Value) as [packed [Packed Accepted]].
+  rewrite Packed in Written. injection Written as <-.
+  have ObjectTyped : gcinst_typing s object.
+  { unfold store_typing in Store. destruct s; simpl in *.
+    destruct Store as [_ [_ [_ [_ [_ [_ [_ Objects]]]]]]].
+    apply List.Forall_forall with (x := object) in Objects; first exact Objects.
+    by eapply List.nth_error_In; eauto. }
+  destruct (gcinst_inherited_mutable_field Store ObjectTyped Matches Expanded Kind Field)
+    as [actual_declaration [actual_fields [Actual [ActualKind [ActualField Mutable]]]]].
+  eexists object, _. split; first reflexivity.
+  split; first reflexivity.
+  split.
+  - by eapply gcinst_write_extension; eauto.
+  - by eapply gcinst_write_typed; eauto.
+Qed.
+
+Lemma inst_struct_field_agreement s inst C index field fields descriptor :
+  inst_typing s inst = Some C ->
+  lookup_struct_type (tc_types C) index = Some fields ->
+  lookup_N fields field = Some descriptor ->
+  exists id closed_fields closed_descriptor declaration,
+    resolve_inst_type inst index = Some id /\
+    expand_defined_type (s_types s) id = Some declaration /\
+    subtype_composite declaration = Comp_struct closed_fields /\
+    resolve_struct_type s inst index = Some (id, closed_fields) /\
+    close_field_type (inst_defined_types inst) 0 descriptor = Some closed_descriptor /\
+    lookup_N closed_fields field = Some closed_descriptor.
+Proof.
+  move => Instance Struct Field.
+  destruct (inst_struct_type_agreement Instance Struct)
+    as [id [closed_fields [declaration [Identity [Expanded [Kind [Closed Runtime]]]]]]].
+  destruct (those_map_lookup Closed Field) as [closed_descriptor [Descriptor Lookup]].
+  by exists id, closed_fields, closed_descriptor, declaration.
+Qed.
+
+Lemma closed_struct_operand_ref s value id :
+  closed_operand_typing s value (CO_value (CV_ref true (CH_defined (CT_def id)))) ->
+  exists ref, value = VAL_ref ref /\
+    closed_value_typing s value (CV_ref true (CH_defined (CT_def id))).
+Proof.
+  destruct value as [number|vector|ref]; simpl; move => Typed.
+  - by unfold closed_value_typing in Typed; destruct number;
+      simpl in Typed; rewrite ?andbF in Typed.
+  - by unfold closed_value_typing in Typed; destruct vector;
+      simpl in Typed; rewrite ?andbF in Typed.
+  - by exists ref.
+Qed.
+
+Lemma closed_field_operand names descriptor closed :
+  close_field_type names 0 descriptor = Some closed ->
+  interpret_operand_type names (storage_value_type (field_storage descriptor)) =
+    CO_value (closed_storage_value_type (field_storage closed)).
+Proof.
+  move => Closed.
+  by rewrite /interpret_operand_type
+    (close_concrete_operand _ _ _ (close_field_value_type Closed)).
+Qed.
+
+Lemma closed_field_read_valid names descriptor closed signedness :
+  close_field_type names 0 descriptor = Some closed ->
+  struct_read_valid (field_storage descriptor) signedness =
+    struct_read_valid (field_storage closed) signedness.
+Proof.
+  destruct descriptor as [mut [type|packed]];
+    unfold close_field_type, close_storage_type; simpl.
+  - destruct (close_value_type names 0 type); last discriminate.
+    by move => [<-].
+  - by move => [<-].
+Qed.
+
+Lemma interp_struct_get_operands_total s inst C signedness index field fields descriptor values :
+  store_typing s ->
+  inst_typing s inst = Some C ->
+  lookup_struct_type (tc_types C) index = Some fields ->
+  lookup_N fields field = Some descriptor ->
+  struct_read_valid (field_storage descriptor) signedness ->
+  closed_operands_typing s values
+    (interpret_operand_results (inst_defined_types inst) [::struct_ref_type index]) ->
+  exists result,
+    interp_struct_get_operands s inst signedness index field values = Some result /\
+    match result with
+    | Some value => closed_operand_typing s value
+        (interpret_operand_type (inst_defined_types inst)
+          (storage_value_type (field_storage descriptor)))
+    | None => True
+    end.
+Proof.
+  move => Store Instance Struct Field Valid Values.
+  destruct (inst_struct_field_agreement Instance Struct Field)
+    as [id [closed_fields [closed_descriptor [declaration
+      [Identity [Expanded [Kind [Runtime [Closed Lookup]]]]]]]]].
+  cbn [interpret_operand_results List.map] in Values.
+  rewrite /struct_ref_type (resolved_reference_operand true Identity) in Values.
+  destruct values as [|value [|extra rest]]; simpl in Values;
+    rewrite ?andbF in Values; try discriminate.
+  move/andP: Values => [Typed _].
+  destruct (closed_struct_operand_ref Typed) as [ref [-> RefTyped]].
+  destruct (closed_struct_reference_shape Store Expanded Kind RefTyped)
+    as [[heap ->]|[address [object [-> [Object Matches]]]]].
+  - exists None. split; last exact I.
+    by rewrite /interp_struct_get_operands /interp_struct_get Runtime Lookup.
+  - have ObjectTyped : gcinst_typing s object.
+    { unfold store_typing in Store. destruct s; simpl in *.
+      destruct Store as [_ [_ [_ [_ [_ [_ [_ Objects]]]]]]].
+      apply List.Forall_forall with (x := object) in Objects; first exact Objects.
+      by eapply List.nth_error_In; eauto. }
+    rewrite (closed_field_read_valid signedness Closed) in Valid.
+    destruct (interp_struct_get_inherited Store Runtime Expanded Kind Lookup Object
+      ObjectTyped Matches Valid) as [read [Read Accepted]].
+    exists (Some read). split; first exact Read.
+    by rewrite (closed_field_operand Closed).
+Qed.
+
+Lemma close_field_mutability names descriptor closed :
+  close_field_type names 0 descriptor = Some closed ->
+  field_mutability closed = field_mutability descriptor.
+Proof.
+  unfold close_field_type.
+  destruct (close_storage_type names 0 (field_storage descriptor)); last discriminate.
+  by move => [<-].
+Qed.
+
+Lemma interp_struct_set_operands_total s inst C index field fields descriptor values :
+  store_typing s ->
+  inst_typing s inst = Some C ->
+  lookup_struct_type (tc_types C) index = Some fields ->
+  lookup_N fields field = Some descriptor ->
+  field_mutability descriptor = MUT_var ->
+  closed_operands_typing s values
+    (interpret_operand_results (inst_defined_types inst)
+      [::struct_ref_type index; storage_value_type (field_storage descriptor)]) ->
+  exists result, interp_struct_set_operands s inst index field values = Some result.
+Proof.
+  move => Store Instance Struct Field Mutable Values.
+  destruct (inst_struct_field_agreement Instance Struct Field)
+    as [id [closed_fields [closed_descriptor [declaration
+      [Identity [Expanded [Kind [Runtime [Closed Lookup]]]]]]]]].
+  cbn [interpret_operand_results List.map] in Values.
+  rewrite /struct_ref_type (resolved_reference_operand true Identity)
+    (closed_field_operand Closed) in Values.
+  destruct values as [|reference [|value [|extra rest]]]; simpl in Values;
+    rewrite ?andbF in Values; try discriminate.
+  move/andP: Values => [RefTyped /andP [ValueTyped _]].
+  destruct (closed_struct_operand_ref RefTyped) as [ref [-> Typed]].
+  have Mut := close_field_mutability Closed. rewrite Mutable in Mut.
+  destruct (closed_struct_reference_shape Store Expanded Kind Typed)
+    as [[heap ->]|[address [object [-> [Object Matches]]]]].
+  - exists None.
+    by rewrite /interp_struct_set_operands /interp_struct_set Runtime Lookup Mut.
+  - have ObjectTyped : gcinst_typing s object.
+    { unfold store_typing in Store. destruct s; simpl in *.
+      destruct Store as [_ [_ [_ [_ [_ [_ [_ Objects]]]]]]].
+      apply List.Forall_forall with (x := object) in Objects; first exact Objects.
+      by eapply List.nth_error_In; eauto. }
+    destruct (gcinst_inherited_field Store ObjectTyped Matches Expanded Kind Lookup)
+      as [actual_field [payload [Payload _]]].
+    destruct (pack_field_value_total ValueTyped) as [packed [Packed _]].
+    unfold interp_struct_set_operands, interp_struct_set.
+    rewrite Runtime Lookup Mut Object Matches /lookup_N Payload Packed.
+    by eexists.
+Qed.
+
+Lemma struct_operand_composition s names values types inputs expected outputs before middle after :
+  canonical_registry_valid (s_types s) ->
+  all2 field_operand_matches inputs expected ->
+  List.length values = List.length expected ->
+  closed_values_typing s values types ->
+  closed_instr_subtyping (s_types s) (Closed_ft nil (lift_closed_result_type types))
+    (Closed_ft before middle) ->
+  closed_instr_subtyping (s_types s)
+    (Closed_ft (interpret_operand_results names inputs) (interpret_operand_results names outputs))
+    (Closed_ft middle after) ->
+  closed_instr_subtyping (s_types s)
+    (Closed_ft nil (interpret_operand_results names outputs)) (Closed_ft before after) /\
+  closed_operands_typing s values (interpret_operand_results names expected).
+Proof.
+  move => Registry Matching Length Values First Last.
+  have Inputs := all2_size Matching. rewrite -!length_is_size in Inputs.
+  have Exact : List.length (lift_closed_result_type types) =
+      List.length (interpret_operand_results names inputs).
+  { by rewrite lift_closed_result_length interpret_operand_results_length Inputs
+      -(closed_values_length _ _ _ Values) Length. }
+  destruct (closed_instr_compose_eq _ _ _ _ _ _ _ _ First Last Exact)
+    as [Principal Arguments].
+  split; first exact Principal.
+  eapply field_operands_acceptance; first exact Matching.
+  eapply closed_operands_transport; [exact Registry|exact Arguments|].
+  by rewrite -lift_values_typing.
 Qed.
 
 End Host.

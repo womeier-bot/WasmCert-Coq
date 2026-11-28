@@ -714,8 +714,8 @@ let () =
       if (rest = 0 && low < 64) || (rest = -1 && low >= 64)
       then [low] else (low lor 128) :: encode rest in
     octets (encode n) in
-  let execute_struct body =
-    let code = octets [0] ^ body ^ octets [0x0b] in
+  let execute_struct ?(locals = octets [0]) body =
+    let code = locals ^ body ^ octets [0x0b] in
     let binary = octets [0; 0x61; 0x73; 0x6d; 1; 0; 0; 0] ^
       binary_section 1 (octets [2; 0x5f; 2; 0x78; 1; 0x77; 0;
                                 0x60; 0; 1; 0x7f]) ^
@@ -762,4 +762,23 @@ let () =
          BigZ.equal (Wasm_int.Int32.unsigned a) BigZ.zero &&
          BigZ.equal (Wasm_int.Int32.unsigned b) BigZ.zero
      | _ -> false);
+  List.iter (fun n ->
+    let body = octets [0x41; 0; 0x41; 0x7f; 0xfb; 0; 0; 0xfb; 0x17; 0; 0x21; 0;
+                       0x20; 0; 0x41] ^ signed_leb n ^
+      octets [0xfb; 5; 0; 0; 0x20; 0; 0xfb; 4; 0; 0; 0x1a; 0x41; 0] in
+    let final_store, inst = execute_struct ~locals:(octets [1; 1; 0x63; 0]) body in
+    check ("main struct.set updates without allocation " ^ string_of_int n)
+      (List.length final_store.s_gc = 1);
+    let object_ = List.hd final_store.s_gc in
+    check ("main struct.set preserves canonical identity " ^ string_of_int n)
+      (Runtime.resolve_type inst BigZ.zero = Some object_.gcinst_type);
+    check ("main struct.set preserves mutability metadata " ^ string_of_int n)
+      (object_.gcinst_mutabilities = [MUT_var; MUT_const]);
+    check ("main struct.set packs mutable and preserves immutable field " ^ string_of_int n)
+      (match object_.gcinst_fields with
+       | [VAL_num (VAL_int32 mutable_); VAL_num (VAL_int32 immutable)] ->
+           BigZ.equal (Wasm_int.Int32.unsigned mutable_) (BigZ.of_int (n land 255)) &&
+           BigZ.equal (Wasm_int.Int32.unsigned immutable) (BigZ.of_int 65535)
+       | _ -> false))
+    [-2147483648; -65537; -1; 0; 127; 128; 255; 256; 32767; 32768; 65535; 65536];
   Printf.printf "GC extraction: %d/%d checks passed\n" !checks !checks

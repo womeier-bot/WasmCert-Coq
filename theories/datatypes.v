@@ -741,6 +741,8 @@ Instructions in this group affect the flow of control.
   | BI_ref_test : reference_type -> basic_instruction
   | BI_ref_cast : reference_type -> basic_instruction
   | BI_struct_new : bool -> typeidx -> basic_instruction
+  | BI_struct_get : option sx -> typeidx -> N -> basic_instruction
+  | BI_struct_set : typeidx -> N -> basic_instruction
   .
 
 

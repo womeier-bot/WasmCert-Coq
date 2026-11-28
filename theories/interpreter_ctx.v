@@ -607,6 +607,16 @@ Ltac assert_i32 v :=
 Ltac no_args :=
   resolve_invalid_typing; discriminate_size.
 
+Ltac struct_no_args :=
+  resolve_invalid_typing;
+  match goal with
+  | Matching : is_true (all2 field_operand_matches _ _) |- _ =>
+  let Count := fresh "Count" in
+  pose proof (all2_size Matching) as Count;
+  simpl in Count
+  end;
+  discriminate_size.
+
 Ltac unfold_frame_type Hftype :=
   unfold frame_typing in Hftype; remove_bools_options; simpl in *;
   let ts0 := fresh "ts0" in
@@ -847,7 +857,9 @@ Proof.
       (* BI_i31_get signed *) signed |
       (* BI_ref_test target *) target |
       (* BI_ref_cast target *) target |
-      (* BI_struct_new default index *) default index ] |
+      (* BI_struct_new default index *) default index |
+      (* BI_struct_get *) signedness index field |
+      (* BI_struct_set *) index field ] |
       (* AI_trap *) |
       (* AI_ref a *) a |
       (* AI_ref_extern a *) a |
@@ -2214,6 +2226,63 @@ the condition that all values should live in the operand stack. *)
         destruct (closed_frame_struct_agreement Hftype HSourceContext Hconjl0)
           as [actual [id' [closed [Instance [Lookup [Names [Closed Runtime]]]]]]].
         by rewrite Struct in Runtime.
+
+    (* AI_basic BI_struct_get *)
+    - destruct vs0 as [|v vs0]; first by struct_no_args.
+      destruct (interp_struct_get_operands s fc.(FC_frame).(f_inst)
+        signedness index field [::v]) as [[read|]|] eqn:Read.
+      + apply <<hs, (s, (fc, lcs) :: ccs', (read :: vs0, es0), None), d>> => //.
+        resolve_reduce_ctx vs0 es0.
+        by apply r_struct_get with (values := [::v]) (result := Some read).
+      + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some AI_trap), d>> => //.
+        resolve_reduce_ctx vs0 es0.
+        by apply r_struct_get with (values := [::v]) (result := None).
+      + resolve_invalid_typing.
+        destruct (closed_frame_struct_agreement Hftype HSourceContext Hconjl0)
+          as [actual [id [closed [Instance [Lookup [Names [Closed Runtime]]]]]]].
+        have InputCount := all2_size Hconjr0.
+        rewrite -!length_is_size in InputCount.
+        have Accepted : closed_operands_typing s [::v]
+          (interpret_operand_results (tc_defined_types SourceContext) [::struct_ref_type index]).
+        { eapply field_operands_acceptance; first exact Hconjr0.
+          eapply closed_operand_top_typing with (top := [::v]) (rest := vs0)
+            (actual := ts3); try exact Htisub.
+          - exact (store_typing_canonical_registry _ Hstype).
+          - exact Hvstype.
+          - by rewrite interpret_operand_results_length InputCount. }
+        rewrite Names in Accepted.
+        destruct (interp_struct_get_operands_total Hstype Instance Lookup Hconjl1 Hconjl2 Accepted)
+          as [result [Computed _]].
+        by rewrite Read in Computed.
+
+    (* AI_basic BI_struct_set *)
+    - destruct vs0 as [|value [|reference vs0]]; try by struct_no_args.
+      destruct (interp_struct_set_operands s fc.(FC_frame).(f_inst)
+        index field [::reference; value]) as [[later|]|] eqn:Written.
+      + apply <<hs, (later, (fc, lcs) :: ccs', (vs0, es0), None), d>> => //.
+        resolve_reduce_ctx vs0 es0.
+        by apply r_struct_set with (values := [::reference; value]) (result := Some later).
+      + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some AI_trap), d>> => //.
+        resolve_reduce_ctx vs0 es0.
+        by apply r_struct_set with (values := [::reference; value]) (result := None).
+      + resolve_invalid_typing.
+        destruct (closed_frame_struct_agreement Hftype HSourceContext Hconjl0)
+          as [actual [id [closed [Instance [Lookup [Names [Closed Runtime]]]]]]].
+        have InputCount := all2_size Hconjr0.
+        rewrite -!length_is_size in InputCount.
+        have Accepted : closed_operands_typing s [::reference; value]
+          (interpret_operand_results (tc_defined_types SourceContext)
+            [::struct_ref_type index; storage_value_type (field_storage extr0)]).
+        { eapply field_operands_acceptance; first exact Hconjr0.
+          eapply closed_operand_top_typing with (top := [::value; reference]) (rest := vs0)
+            (actual := ts3); try exact Htisub.
+          - exact (store_typing_canonical_registry _ Hstype).
+          - exact Hvstype.
+          - by rewrite interpret_operand_results_length InputCount. }
+        rewrite Names in Accepted.
+        destruct (interp_struct_set_operands_total Hstype Instance Lookup Hconjl1 Hconjl2 Accepted)
+          as [result Computed].
+        by rewrite Written in Computed.
 
     (* AI_trap *)
     - destruct ((vs0 == nil) && (es0 == nil)) eqn:Hscnil; move/andP in Hscnil.

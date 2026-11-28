@@ -514,6 +514,20 @@ Inductive be_typing : t_context -> seq basic_instruction -> instr_type -> Prop :
   all2 field_operand_matches inputs (struct_new_inputs default fields) ->
   be_typing C [::BI_struct_new default index]
     (Tf inputs [::T_ref (Ref_type false (HT_type index))])
+| bet_struct_get : forall C signedness index field fields descriptor inputs,
+  lookup_struct_type C.(tc_types) index = Some fields ->
+  lookup_N fields field = Some descriptor ->
+  struct_read_valid descriptor.(field_storage) signedness ->
+  all2 field_operand_matches inputs [::struct_ref_type index] ->
+  be_typing C [::BI_struct_get signedness index field]
+    (Tf inputs [::storage_value_type descriptor.(field_storage)])
+| bet_struct_set : forall C index field fields descriptor inputs,
+  lookup_struct_type C.(tc_types) index = Some fields ->
+  lookup_N fields field = Some descriptor ->
+  descriptor.(field_mutability) = MUT_var ->
+  all2 field_operand_matches inputs
+    [::struct_ref_type index; storage_value_type descriptor.(field_storage)] ->
+  be_typing C [::BI_struct_set index field] (Tf inputs nil)
 .
 
 Definition expr_typing (C: t_context) (bes: list basic_instruction) (ts: result_type) : Prop :=

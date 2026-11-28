@@ -618,6 +618,12 @@ Fixpoint pp_basic_instruction (i : indentation) (be : basic_instruction) : strin
   | BI_struct_new default index => indent i
       (with_fg be_style (if default then "struct.new_default " else "struct.new ") ++
         pp_id index ++ newline)
+  | BI_struct_get signedness index field => indent i
+      (with_fg be_style (match signedness with None => "struct.get " |
+        Some SX_S => "struct.get_s " | Some SX_U => "struct.get_u " end) ++
+        pp_id index ++ " " ++ pp_id field ++ newline)
+  | BI_struct_set index field => indent i
+      (with_fg be_style "struct.set " ++ pp_id index ++ " " ++ pp_id field ++ newline)
   | BI_call_ref x => indent i (with_fg be_style "call_ref " ++ pp_id x ++ newline)
   | BI_return_call_ref x => indent i (with_fg be_style "return_call_ref " ++ pp_id x ++ newline)
   | BI_br_on_non_null x => indent i (with_fg be_style "br_on_non_null " ++ pp_id x ++ newline)
