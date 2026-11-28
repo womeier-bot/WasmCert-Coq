@@ -3,9 +3,15 @@ From Stdlib Require Import List Strings.Byte Arith NArith ZArith Lia.
 From parseque Require Import Parseque.
 From Wasm Require Import datatypes binary_format_parser binary_format_printer
   binary_parser_combinator_properties binary_parser_lookahead_properties
-  binary_format_block_properties binary_format_numeric_complete
+  binary_format_block_properties
   binary_format_language_properties leb128_printer_properties.
 Local Notation byte := Byte.byte.
+
+Local Ltac type_initial :=
+  first [apply exact_byte_initial
+        |apply parser_initial_cmap; type_initial
+        |apply parser_initial_rand; type_initial
+        |apply parser_initial_map; type_initial].
 
 Lemma fixed_encoding_head {A} (opcode : byte) (expected : A) bytes value :
   bytes = opcode :: nil /\ value = expected ->
@@ -17,7 +23,7 @@ Ltac byte_type_dispatch opcode Complete Head :=
     [exact Complete
     |apply parser_complete_alt_left; exact Complete
     |eapply parser_complete_alt_right_initial with (actual := opcode);
-     [numeric_initial
+      [type_initial
      |discriminate
      |exact Head
      |byte_type_dispatch opcode Complete Head]].
@@ -31,7 +37,7 @@ Proof.
     lazymatch goal with
     | |- parser_complete _ (fun bytes value =>
         bytes = ?opcode :: nil /\ value = ?ty) =>
-      byte_type_dispatch opcode (fixed_instruction_complete n opcode ty)
+      byte_type_dispatch opcode (parser_complete_exact_byte_constant n opcode ty)
         (fixed_encoding_head opcode ty)
     end.
 Qed.
@@ -47,38 +53,33 @@ Proof.
 Qed.
 
 Lemma parse_reference_type_byte_complete n t :
+  source_heap_binary_wf t.(ref_heap) ->
   parser_complete
-    (parse_reference_type (Toks := SizedList byte) (M := option) (n := n))
-    (fun bytes value => bytes = binary_of_reference_type t :: nil /\ value = t).
+    (parse_source_reference_type (Toks := SizedList byte) (M := option) (n := n))
+    (fun bytes value => bytes = binary_of_reference_type t /\ value = t).
 Proof.
-  destruct t; cbn [binary_of_reference_type]; unfold parse_reference_type;
-    lazymatch goal with
-    | |- parser_complete _ (fun bytes value =>
-        bytes = ?opcode :: nil /\ value = ?ty) =>
-      byte_type_dispatch opcode (fixed_instruction_complete n opcode ty)
-        (fixed_encoding_head opcode ty)
-    end.
+  intros Wf.
+  eapply parser_complete_weaken; [apply parse_source_reference_complete|].
+  intros bytes value [-> ->]. now apply binary_of_source_reference_encoding.
 Qed.
 
 Theorem parse_reference_type_complete n :
   parser_complete
-    (parse_reference_type (Toks := SizedList byte) (M := option) (n := n))
-    (fun bytes t => bytes = binary_of_reference_type t :: nil).
+    (parse_source_reference_type (Toks := SizedList byte) (M := option) (n := n))
+    source_reference_encoding.
 Proof.
-  intros m bound input prefix suffix t Bytes Encoding.
-  apply (parse_reference_type_byte_complete n t
-    m bound input prefix suffix t Bytes); auto.
+  apply parse_source_reference_complete.
 Qed.
 
 Definition value_type_encoding bytes t :=
-  bytes = binary_of_value_type t :: nil /\ t <> T_bot.
+  source_value_encoding bytes t.
 
 Theorem parse_value_type_complete n :
   parser_complete
     (parse_value_type (Toks := SizedList byte) (M := option) (n := n))
     value_type_encoding.
 Proof.
-  intros m bound input prefix suffix t Bytes [Encoding Valid].
+  intros m bound input prefix suffix t Bytes Encoding.
   destruct t as [nt|vt|rt|]; [| | |contradiction].
   - assert (Complete : parser_complete
       (parse_value_type (Toks := SizedList byte) (M := option) (n := n))
@@ -99,14 +100,14 @@ Proof.
       - eapply parser_sound_map; [apply parse_number_type_sound |].
         intros bs t Enc; exists t; auto.
       - apply parser_complete_alt_left. eapply parser_complete_map.
-        + unfold parse_vector_type. apply fixed_instruction_complete.
+         + unfold parse_vector_type. apply parser_complete_exact_byte_constant.
         + intros bs value [Enc Value]; exists T_v128; auto.
       - intros xs ys tail1 tail2 a b [t [X _]] [Y _] Same.
         subst xs ys; destruct t; discriminate. }
     apply (Complete m bound input prefix suffix (T_vec T_v128) Bytes); auto.
   - assert (Complete : parser_complete
       (parse_value_type (Toks := SizedList byte) (M := option) (n := n))
-      (fun bytes value => bytes = binary_of_reference_type rt :: nil /\
+      (fun bytes value => source_reference_encoding bytes rt /\
         value = T_ref rt)).
     { unfold parse_value_type.
       eapply parser_complete_alt_right with
@@ -124,18 +125,26 @@ Proof.
           * intros bs t Enc. destruct t; auto.
         + eapply parser_complete_map; [apply parse_reference_type_complete |].
           intros bs value [Enc Value]; exists rt; auto.
-        + intros xs ys tail1 tail2 a b [X _] [Y _] Same.
-          subst xs ys; destruct rt; discriminate.
+         + intros xs ys tail1 tail2 a b [X _] [Y _] Same.
+           destruct (source_reference_first_byte _ _ Y)
+             as [opcode [rest [Head Range]]].
+           subst xs. rewrite Head in Same. simpl in Same.
+           inversion Same; subst. vm_compute in Range. intuition discriminate.
       - intros xs ys tail1 tail2 a b [t [X _]] [Y _] Same.
-        subst xs ys; destruct t, rt; discriminate. }
+         destruct (source_reference_first_byte _ _ Y)
+           as [opcode [rest [Head Range]]].
+         subst xs. rewrite Head in Same. simpl in Same.
+         destruct t; inversion Same; subst; vm_compute in Range; intuition discriminate. }
     apply (Complete m bound input prefix suffix (T_ref rt) Bytes); auto.
 Qed.
 
-Lemma value_type_not_empty_block t :
-  t <> T_bot -> binary_of_value_type t <> x40.
+Lemma value_type_not_empty_block bytes t :
+  source_value_encoding bytes t -> bytes <> x40 :: nil.
 Proof.
-  destruct t as [nt|vt|rt|]; try destruct nt; try destruct vt; try destruct rt;
-    cbn; intros; discriminate.
+  intros Enc Equal.
+  destruct (value_type_byte_negative _ _ Enc) as [b [rest [Head Negative]]].
+  rewrite Equal in Head. inversion Head; subst.
+  vm_compute in Negative. intuition discriminate.
 Qed.
 
 Theorem parse_block_type_complete n :
@@ -159,23 +168,24 @@ Proof.
       - apply parser_complete_alt_left.
         eapply parser_complete_map; [apply parse_value_type_complete |].
         intros bs value [ty [E Value]]; exists ty; auto.
-      - intros xs ys tail1 tail2 a b X [ty [[Y Valid] _]] Same.
-        subst xs ys. simpl in Same; inversion Same.
-        apply (value_type_not_empty_block ty Valid); congruence. }
+       - intros xs ys tail1 tail2 a b X [ty [Enc _]] Same.
+         destruct (value_type_byte_negative _ _ Enc) as [opcode [rest [Head Negative]]].
+         subst xs ys. simpl in Same. inversion Same; subst.
+         vm_compute in Negative. intuition discriminate. }
     apply (Complete m bound input prefix suffix (BT_valtype (Some t)) Bytes).
     exists t; auto.
   - assert (Complete : parser_complete
       (parse_block_type (Toks := SizedList byte) (M := option) (n := n))
       (fun bytes value => bytes = x40 :: nil /\ value = BT_valtype None)).
     { unfold parse_block_type. apply parser_complete_alt_left.
-      apply fixed_instruction_complete. }
+       apply parser_complete_exact_byte_constant. }
     apply (Complete m bound input prefix suffix (BT_valtype None) Bytes); auto.
 Qed.
 
 Definition block_type_binary_wf bt :=
   match bt with
   | BT_id x => (x <= 4294967295)%N
-  | BT_valtype (Some t) => t <> T_bot
+  | BT_valtype (Some t) => source_value_binary_wf t
   | BT_valtype None => True
   end.
 
@@ -183,7 +193,7 @@ Theorem binary_of_block_type_encoding bt :
   block_type_binary_wf bt ->
   block_type_encoding (binary_of_block_type bt) bt.
 Proof.
-  destruct bt as [x|[t|]]; intro Wf; [|exact (conj eq_refl Wf)|reflexivity].
+  destruct bt as [x|[t|]]; intro Wf; [|apply binary_of_source_value_encoding; exact Wf|reflexivity].
   unfold block_type_encoding, block_index_encoding, binary_of_block_type.
   split; [apply encode_signed_sound |]. split; [exact Wf |].
   apply (encode_signed_length_bound 4).

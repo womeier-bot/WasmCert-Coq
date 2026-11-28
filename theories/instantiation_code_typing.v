@@ -3,7 +3,7 @@
 From mathcomp Require Import ssreflect ssrbool ssrnat eqtype seq.
 From Stdlib Require Import List NArith Lia.
 From Wasm Require Import instantiation_spec type_checker_reflects_typing
-  type_preservation list_extra.
+  type_preservation list_extra local_initialization_properties.
 Set SsrOldRewriteGoalsOrder.
 Set Implicit Arguments.
 Unset Strict Implicit.
@@ -16,48 +16,47 @@ Lemma inst_typing_function_count s inst C :
   inst_typing s inst = Some C ->
   length inst.(inst_funcs) = length C.(tc_funcs).
 Proof.
-  destruct inst as [types funcs tables mems globals elems datas exports].
   unfold inst_typing.
-  destruct (all functype_valid types); [|discriminate].
-  match goal with
-  | |- (match ?e with Some _ => _ | None => _ end) = Some C -> _ =>
-    destruct e as [fts|] eqn:Funcs; [|discriminate]
-  end.
-  repeat match goal with
-  | |- context [match ?e with Some _ => _ | None => _ end] =>
-    destruct e eqn:?
-  end; try discriminate.
-  intro Equal; injection Equal as <-; cbn.
-  apply those_length in Funcs; by rewrite length_is_size size_map in Funcs.
+  destruct (all _ _ && _ && _ && _ && _ && _) eqn:Checks; [|discriminate].
+  destruct (those _) => //; destruct (those _) => //.
+  move => [<-]; cbn.
+  move/andP: Checks => [Checks _].
+  move/andP: Checks => [Checks _].
+  move/andP: Checks => [Checks _].
+  move/andP: Checks => [_ Functions].
+  apply all2_size in Functions.
+  by rewrite !length_is_size.
 Qed.
 
 Lemma const_check_context C D es ct :
+  tc_types C = tc_types D ->
   tc_funcs C = tc_funcs D ->
   tc_globals C = tc_globals D ->
   tc_refs C = tc_refs D ->
   const_exprs C es ->
   type_checker.check C es ct = type_checker.check D es ct.
 Proof.
-  move => F G R; move: ct.
+  move => T F G R; move: ct.
   induction es as [|e es IH]; move => ct /= All; first reflexivity.
   move/andP: All => [Head Tail].
   assert (Step : type_checker.check_single C ct e =
     type_checker.check_single D ct e).
   { destruct e; cbn [const_expr] in Head => //;
-      cbn [type_checker.check_single]; by rewrite ?F ?G ?R. }
+      cbn [type_checker.check_single]; by rewrite ?T ?F ?G ?R. }
   change (type_checker.check C es (type_checker.check_single C ct e) =
     type_checker.check D es (type_checker.check_single D ct e)).
   rewrite Step; by apply IH.
 Qed.
 
 Lemma const_typing_context C D es tf :
+  tc_types C = tc_types D ->
   tc_funcs C = tc_funcs D ->
   tc_globals C = tc_globals D ->
   tc_refs C = tc_refs D ->
   const_exprs C es ->
   be_typing C es tf -> be_typing D es tf.
 Proof.
-  move => F G R Const Typed.
+  move => T F G R Const Typed.
   apply/b_e_type_checker_reflects_typing.
   move/b_e_type_checker_reflects_typing: Typed => Typed.
   destruct tf as [ins outs].
@@ -68,6 +67,7 @@ Proof.
     List.fold_left (type_checker.check_single (type_checker.context_reverse D)) es
       (Some (type_checker.Build_checker_type (seq.rev ins) false))).
   { apply const_check_context.
+    - cbn; now rewrite T.
     - cbn; now rewrite F.
     - exact G.
     - exact R.
@@ -150,12 +150,40 @@ Proof.
   move => e; by destruct e; cbn [const_expr]; rewrite ?Globals.
 Qed.
 
+Lemma const_exprs_local_initialization C es I :
+  const_exprs C es ->
+  check_local_init_sequence es I = Some I.
+Proof.
+  induction es as [|e es IH]; cbn; first reflexivity.
+  move/andP => [Head Tail].
+  have Rest := IH Tail.
+  destruct e; cbn [const_expr] in Head => //.
+Qed.
+
+Lemma local_initialization_append xs ys I :
+  check_local_init_sequence xs I = Some I ->
+  check_local_init_sequence ys I = Some I ->
+  check_local_init_sequence (xs ++ ys) I = Some I.
+Proof.
+  have Append : forall xs ys I,
+    check_local_init_sequence (xs ++ ys) I =
+    match check_local_init_sequence xs I with
+    | Some L => check_local_init_sequence ys L
+    | None => None
+    end.
+  { move => as_; induction as_ as [|a as_ IH]; move => bs J /=;
+      first reflexivity.
+    by destruct (check_local_init_instruction a J) as [K|]. }
+  move => X Y; by rewrite Append X.
+Qed.
+
 Lemma module_elem_typing_context C D elem rt :
+  tc_types C = tc_types D ->
   tc_funcs C = tc_funcs D -> tc_globals C = tc_globals D ->
   tc_refs C = tc_refs D -> tc_tables C = tc_tables D ->
   module_elem_typing C elem rt -> module_elem_typing D elem rt.
 Proof.
-  move => Funcs Globals Refs Tables.
+  move => Types Funcs Globals Refs Tables.
   destruct elem as [et inits mode]; move => [Equal [Inits Mode]].
   split; [exact Equal |]; split.
   - eapply List.Forall_impl; [|exact Inits].
@@ -171,12 +199,64 @@ Proof.
       * by rewrite -(const_exprs_context offset Globals).
 Qed.
 
+Lemma get_init_expr_elem_local_initialization C i elem rt I :
+  module_elem_typing C elem rt ->
+  check_local_init_sequence (get_init_expr_elem i elem) I = Some I.
+Proof.
+  destruct elem as [et inits [|idx offset|]]; cbn;
+    move => [_ [_ Mode]] => //.
+  destruct Mode as [tab [_ Mode]].
+  destruct tab as [limits element]; cbn in Mode.
+  destruct Mode as [_ [_ Const]].
+  apply local_initialization_append; last reflexivity.
+  by eapply const_exprs_local_initialization; eauto.
+Qed.
+
+Lemma get_init_expr_data_local_initialization C i data dt I :
+  module_data_typing C data dt ->
+  check_local_init_sequence (get_init_expr_data i data) I = Some I.
+Proof.
+  destruct data as [init [|idx offset]]; cbn; move => [Mode _] => //.
+  destruct Mode as [mem [_ [_ Const]]].
+  apply local_initialization_append; last reflexivity.
+  by eapply const_exprs_local_initialization; eauto.
+Qed.
+
+Lemma concat_local_initialization codes I :
+  List.Forall (fun code => check_local_init_sequence code I = Some I) codes ->
+  check_local_init_sequence (List.concat codes) I = Some I.
+Proof.
+  intro All; induction All; cbn; first reflexivity.
+  by apply local_initialization_append.
+Qed.
+
+Theorem pending_code_local_initialization C elems datas ets dts start I :
+  List.Forall2 (module_elem_typing C) elems ets ->
+  List.Forall2 (module_data_typing C) datas dts ->
+  check_local_init_sequence
+    (get_init_expr_elems elems ++ get_init_expr_datas datas ++ get_init_expr_start start)
+    I = Some I.
+Proof.
+  move => Elems Datas; apply local_initialization_append.
+  - unfold get_init_expr_elems; apply concat_local_initialization; apply mapi_forall.
+    move => n elem Lookup.
+    destruct (Forall2_nth_impl Elems Lookup) as [rt [_ Typed]].
+    by eapply get_init_expr_elem_local_initialization; eauto.
+  - apply local_initialization_append.
+    + unfold get_init_expr_datas; apply concat_local_initialization; apply mapi_forall.
+      move => n data Lookup.
+      destruct (Forall2_nth_impl Datas Lookup) as [dt [_ Typed]].
+      by eapply get_init_expr_data_local_initialization; eauto.
+    + by destruct start as [[idx]|].
+Qed.
+
 Lemma module_data_typing_context C D data dat :
+  tc_types C = tc_types D ->
   tc_funcs C = tc_funcs D -> tc_globals C = tc_globals D ->
   tc_refs C = tc_refs D -> tc_mems C = tc_mems D ->
   module_data_typing C data dat -> module_data_typing D data dat.
 Proof.
-  move => Funcs Globals Refs Memories.
+  move => Types Funcs Globals Refs Memories.
   destruct data as [init mode]; move => [Mode Equal].
   split; [|exact Equal].
   destruct mode as [|idx offset] => //.
@@ -210,6 +290,7 @@ Proof.
 Qed.
 
 Theorem pending_initialization_code_typing Cinit C elems datas start :
+  tc_types Cinit = tc_types C ->
   tc_funcs Cinit = tc_funcs C ->
   tc_globals Cinit = tc_globals C ->
   tc_refs Cinit = tc_refs C ->
@@ -222,7 +303,7 @@ Theorem pending_initialization_code_typing Cinit C elems datas start :
     (get_init_expr_elems elems ++ get_init_expr_datas datas ++ get_init_expr_start start)
     (Tf nil nil).
 Proof.
-  move => Funcs Globals Refs Tables Memories Elems Datas Start.
+  move => Types Funcs Globals Refs Tables Memories Elems Datas Start.
   eapply bet_composition'.
   - unfold get_init_expr_elems; apply concat_initializers_typing; apply mapi_forall.
     move => n elem Lookup.

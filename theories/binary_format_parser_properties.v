@@ -58,6 +58,25 @@ Section OptionParsers.
     destruct (runParser p bound input) as [[a k Hk rest]|]; reflexivity.
   Qed.
 
+  Lemma run_map_option {A B : Type} (f : A -> B)
+      (p : Parser Toks Byte.byte option A n) :
+    runParser (Combinators.map f p) bound input =
+      option_map (Success.map f) (runParser p bound input).
+  Proof.
+    unfold Combinators.map; simpl.
+    destruct (runParser p bound input); reflexivity.
+  Qed.
+
+  Lemma run_cmap_value {A B : Type} (value : B)
+      (p : Parser Toks Byte.byte option A n) s :
+    runParser (Combinators.cmap value p) bound input = Some s ->
+    Success.value s = value.
+  Proof.
+    unfold Combinators.cmap. rewrite run_map_option.
+    destruct (runParser p bound input); [|discriminate].
+    intro Equal; inversion Equal; reflexivity.
+  Qed.
+
   Lemma run_assert_sized_option {A : Type} (p : Parser Toks Byte.byte option A n)
       (constraint : N -> bool) :
     runParser (assert_sized p constraint) bound input =
@@ -254,6 +273,105 @@ Proof.
   - lia.
 Qed.
 
+Section HeapIntegerGuards.
+  Context {Toks : nat -> Type} `{Sized Toks Byte.byte}.
+  Context {m n : nat}.
+  Variable bound : m <= n.
+  Variable input : Toks m.
+
+  Lemma parse_s33_guards s :
+    runParser (@parse_s33 Toks _ option _ _ _ _ _ _ n)
+      bound input = Some s ->
+    (-4294967296 <= Success.value s <= 4294967295)%Z /\
+    (N.of_nat (m - Success.size s) <= 5)%N.
+  Proof.
+    unfold parse_s33. intro Hparse.
+    apply guardM_option_success in Hparse.
+    destruct Hparse as [r [R [V S]]].
+    destruct (andb (Z.leb (-4294967296) (Success.value r))
+              (Z.leb (Success.value r) 4294967295)) eqn:B;
+      [|discriminate].
+    apply Bool.andb_true_iff in B. destruct B as [Lower Upper].
+    apply Z.leb_le in Lower. apply Z.leb_le in Upper.
+    inversion V.
+    apply assert_sized_option_correct in R. destruct R as [_ W].
+    split; [lia |]. rewrite <- S. now apply N.leb_le.
+  Qed.
+
+  Lemma parse_heap_typeidx_guards s :
+    runParser (@parse_heap_typeidx Toks _ option _ _ _ _ _ _ n)
+      bound input = Some s ->
+    (Success.value s <= 4294967295)%N /\
+    (N.of_nat (m - Success.size s) <= 5)%N.
+  Proof.
+    unfold parse_heap_typeidx. intro Hparse.
+    apply guardM_option_success in Hparse.
+    destruct Hparse as [r [R [V S]]].
+    destruct (Z.leb 0 (Success.value r)) eqn:B; [|discriminate].
+    apply Z.leb_le in B.
+    inversion V.
+    apply parse_s33_guards in R. destruct R as [Range Width].
+    split.
+    - apply N2Z.inj_le. rewrite Z2N.id; lia.
+    - rewrite <- S. exact Width.
+  Qed.
+
+  Lemma parse_source_heap_type_cases s :
+    runParser (@parse_source_heap_type Toks _ option _ _ _ _ _ _ n)
+      bound input = Some s ->
+    (exists h, Success.value s = gc_types.shared_heap_of_abstract h) \/
+    Success.value s = HT_exn \/
+    Success.value s = HT_noexn \/
+    (exists x, Success.value s = HT_type x /\
+      (x <= 4294967295)%N /\
+      (N.of_nat (m - Success.size s) <= 5)%N).
+  Proof.
+    unfold parse_source_heap_type.
+    rewrite run_alt_option.
+    destruct (runParser
+      (@parse_source_abstract_heap_type Toks _ option _ _ _ _ _ _ n) bound input)
+      as [abstract|] eqn:Abstract.
+    - intro Parsed; inversion Parsed; subst s.
+      unfold parse_source_abstract_heap_type, parse_gc_heap_type in Abstract.
+      rewrite !run_alt_option, run_map_option in Abstract.
+      destruct (runParser
+        (@parse_gc_abstract_heap_type Toks _ option _ _ _ _ _ _ n) bound input)
+        as [heap|] eqn:Heap; cbn [option_map] in Abstract.
+      + inversion Abstract; subst abstract.
+        left. exists (Success.value heap). reflexivity.
+      + destruct (runParser
+          (Combinators.cmap HT_exn
+            (exact_byte (Toks := Toks) (M := option) (n := n) Byte.x69)) bound input)
+          as [exn|] eqn:Exn.
+        * inversion Abstract; subst abstract.
+          right; left. now apply run_cmap_value in Exn.
+        * right; right; left. now apply run_cmap_value in Abstract.
+    - rewrite run_map_option. intro Parsed.
+      destruct (runParser
+        (@parse_heap_typeidx Toks _ option _ _ _ _ _ _ n) bound input)
+        as [index|] eqn:Index; cbn [option_map] in Parsed; [|discriminate].
+      inversion Parsed; subst.
+      right; right; right. exists (Success.value index). split; [reflexivity |].
+      now apply parse_heap_typeidx_guards in Index.
+  Qed.
+
+  Lemma parse_source_heap_index_guards s x :
+    runParser (@parse_source_heap_type Toks _ option _ _ _ _ _ _ n)
+      bound input = Some s ->
+    Success.value s = HT_type x ->
+    (x <= 4294967295)%N /\
+    (N.of_nat (m - Success.size s) <= 5)%N.
+  Proof.
+    intros Parsed Value.
+    apply parse_source_heap_type_cases in Parsed.
+    destruct Parsed as [[h Abstract] | [Exn | [NoExn | [index [Index Guards]]]]].
+    - rewrite Value in Abstract. destruct h; discriminate.
+    - congruence.
+    - congruence.
+    - rewrite Value in Index. inversion Index; subst. exact Guards.
+  Qed.
+End HeapIntegerGuards.
+
 Section VectorLengths.
   Context {Toks : nat -> Type} `{Sized Toks Byte.byte}.
   Context {A : Type} {m n : nat}.
@@ -354,6 +472,16 @@ Proof.
   intros [s [R [V S]]].
   unfold parse_typeidx in R.
   apply parse_u32_as_N_guards in R.
+  rewrite V, S, Nat.sub_0_r in R. exact R.
+Qed.
+
+Lemma run_heap_typeidx_guards bs x :
+  run_parse_heap_typeidx bs = Some x ->
+  (x <= 4294967295)%N /\ (N.of_nat (List.length bs) <= 5)%N.
+Proof.
+  unfold run_parse_heap_typeidx. rewrite run_option_correct.
+  intros [s [R [V S]]].
+  apply parse_heap_typeidx_guards in R.
   rewrite V, S, Nat.sub_0_r in R. exact R.
 Qed.
 

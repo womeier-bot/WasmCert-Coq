@@ -1,7 +1,9 @@
 (** Completeness of executable module validation. *)
 From mathcomp Require Import ssreflect ssrbool ssrnat eqtype seq.
 From Wasm Require Import instantiation_func instantiation_properties
-  interp_instantiate_sound type_checker_reflects_typing extended_const.
+   interp_instantiate_sound type_checker_reflects_typing extended_const
+   local_initialization_properties.
+From Wasm Require Import gc_declaration_typing.
 From Stdlib Require Import String.
 
 Set SsrOldRewriteGoalsOrder.
@@ -23,7 +25,9 @@ Proof.
   rewrite Hlookup.
   apply/andP; split.
   - by apply/b_e_type_checker_reflects_typing.
-  - by apply/eqP.
+  - destruct Hdefaults as [O Init].
+    apply/eqP.
+    by rewrite (proj2 (check_local_init_sequence_correct _ _ _) Init).
 Qed.
 
 Lemma module_elem_type_checker_complete c e t :
@@ -43,7 +47,7 @@ Proof.
     unfold module_elem_mode_checker.
     destruct mode => //.
     destruct Hmode as [[limits elem] [Hlookup [Hrt [Htype Hconst]]]].
-    rewrite Hlookup -Hrt eq_refl Hconst andbT.
+    rewrite Hlookup Hrt Hconst andbT.
     by apply/b_e_type_checker_reflects_typing.
 Qed.
 
@@ -95,7 +99,7 @@ Proof.
     unfold gather_m_e_type => /=.
     destruct mode => //.
     destruct Hmode as [[limits elem] [Hlookup [Hrt _]]].
-    by rewrite Hlookup /= Hrt eq_refl.
+    by rewrite Hlookup /= Hrt.
 Qed.
 
 Lemma gather_m_d_types_complete c ds dts :
@@ -182,7 +186,7 @@ Lemma module_table_types_complete c tabs tts :
   tts = map modtab_type tabs.
 Proof.
   move => Htypes; induction Htypes => //=.
-  move/andP: H => [_ /eqP ->].
+  destruct H as [_ [-> _]].
   by rewrite IHHtypes.
 Qed.
 
@@ -209,6 +213,9 @@ Theorem module_type_checker_complete m impts expts :
 Proof.
   destruct m.
   rewrite /module_typing.
+  move => [[registry [ids [Hclosed [Hidentity Hruntime]]]] Hcomponents].
+  unfold module_components_typing in Hcomponents.
+  move: Hcomponents.
   move => [fts [tts [mts [gts [rts [dts
     [Hmtypes [Hmfuncs [Hmtabs [Hmmems [Hmglobals
     [Hmelems [Hmdatas [Hstart [Hmimports [Hmexports Hnames]]]]]]]]]]]]]]]].
@@ -230,9 +237,11 @@ Proof.
     move => mf tf Htype.
     by eapply module_func_type_checker_complete; eauto.
   }
-  assert (all (module_table_type_checker Cfull) mod_tables) as Htabs.
+  assert (all (module_table_type_checker Cinit) mod_tables) as Htabs.
   { eapply module_components_all; last exact Hmtabs.
-    by move => tab tt /andP [Hvalid _].
+    move => tab tt [Hvalid [Equal [Const Typed]]].
+    unfold module_table_type_checker; rewrite Hvalid Const /=.
+    subst tt; by apply/b_e_type_checker_reflects_typing.
   }
   assert (all (module_mem_type_checker Cfull) mod_mems) as Hmems.
   { eapply module_components_all; last exact Hmmems.
@@ -248,14 +257,17 @@ Proof.
     (map modglob_type mod_globals))) mod_datas) as Hds.
   { by eapply module_components_all; last exact Hmdatas;
       move => d t; apply module_data_type_checker_complete. }
-  change (gather_m_f_types mod_types mod_funcs = Some fts) in Hfts.
-  change (module_imports_typer mod_types mod_imports = Some impts) in Himpts.
+  change (gather_m_f_types (List.concat mod_types) mod_funcs = Some fts) in Hfts.
+  change (module_imports_typer (List.concat mod_types) mod_imports = Some impts) in Himpts.
   cbn [tc_tables const_context_add_globals] in Hrts.
   cbn [tc_mems const_context_add_globals] in Hdts.
   unfold module_type_checker.
+  rewrite Hclosed Hidentity Hruntime /=.
+  unfold module_components_type_checker.
   rewrite Hfts Himpts Hrts Hdts.
-  change ((if all (module_func_type_checker Cfull) mod_funcs &&
-    all (module_table_type_checker Cfull) mod_tables &&
+  change ((if all source_subtype_valid (List.concat mod_types) &&
+    all (module_func_type_checker Cfull) mod_funcs &&
+    all (module_table_type_checker Cinit) mod_tables &&
     all (module_mem_type_checker Cfull) mod_mems &&
     extended_globals_type_checker Cinit mod_globals &&
     all (module_elem_type_checker (const_context_add_globals Cinit
@@ -270,6 +282,9 @@ Proof.
          end
     else (None, "invalid module components"%string)) =
       (Some (impts, expts), "ok"%string)).
+  have Types : all source_subtype_valid (List.concat mod_types).
+  { by apply Forall_all. }
+  rewrite Types /=.
   rewrite Hfs Htabs Hmems Hgs Hels Hds Hstart Hnames /= Hexpts.
   reflexivity.
 Qed.

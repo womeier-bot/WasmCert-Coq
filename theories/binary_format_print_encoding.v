@@ -13,6 +13,7 @@ From Wasm Require Import datatypes numerics bytes common binary_format_parser
   binary_format_primitive_complete leb128_properties
   leb128_printer_properties leb128_unsigned_printer_properties
   binary_format_simd_complete.
+From Wasm Require Import binary_format_reference_properties.
 Local Notation byte := Byte.byte.
 
 Definition binary_index_wf x := (x <= 4294967295)%N.
@@ -45,12 +46,13 @@ Proof.
 Qed.
 
 Lemma binary_of_value_types_encoding ts :
-  Forall (fun t => t <> T_bot) ts -> binary_vector_length_wf ts ->
+  Forall source_value_binary_wf ts -> binary_vector_length_wf ts ->
   vector_encoding value_type_encoding (binary_of_value_types ts) ts.
 Proof.
   intros Types Count; apply binary_of_vec_encoding; [|exact Count].
   clear Count.
-  induction Types; constructor; [split; [reflexivity |assumption] |assumption].
+  eapply Forall_impl; [|exact Types].
+  intros value Wf. now apply binary_of_source_value_encoding.
 Qed.
 
 Lemma binary_of_memory_encoding be :
@@ -225,9 +227,13 @@ Inductive atomic_binary_wf : basic_instruction -> Prop :=
 | ABW_br_table : forall labels fallback,
     Forall binary_index_wf labels -> binary_vector_length_wf labels ->
     binary_index_wf fallback -> atomic_binary_wf (BI_br_table labels fallback)
-| ABW_ref_null : forall t, atomic_binary_wf (BI_ref_null t)
+| ABW_ref_null : forall t, source_heap_binary_wf t -> atomic_binary_wf (BI_ref_null t)
+| ABW_i31 : forall code be,
+    In (code, be) ((28%N, BI_ref_i31) ::
+      (29%N, BI_i31_get SX_S) :: (30%N, BI_i31_get SX_U) :: nil) ->
+    atomic_binary_wf be
 | ABW_select : forall ts,
-    Forall (fun t => t <> T_bot) ts -> binary_vector_length_wf ts ->
+    Forall source_value_binary_wf ts -> binary_vector_length_wf ts ->
     atomic_binary_wf (BI_select (Some ts))
 | ABW_bulk_single : forall code make x,
     In (code, make) bulk_single_index_opcodes ->
@@ -317,7 +323,13 @@ Proof.
       clear H0.
       induction H; constructor; [now apply binary_of_index_encoding |assumption].
     + now apply binary_of_index_encoding.
-  - left; apply control_ref_null.
+  - left; apply control_ref_null. now apply binary_of_source_heap_encoding.
+  - { left.
+    destruct H as [Equal|[Equal|[Equal|Impossible]]]; try contradiction;
+      inversion Equal; subst code be; cbn [binary_of_be].
+    all: eapply control_i31;
+      [split; [apply uleb_end; cbn; lia|split; cbn; lia]
+      |simpl; tauto]. }
   - left; cbn [binary_of_be].
     apply control_select_typed; now apply binary_of_value_types_encoding.
   - right; left. rewrite (bulk_single_print _ _ x H).

@@ -34,12 +34,7 @@ Lemma parse_table_type_general_sound n :
   parser_sound (parse_table_type (Toks := SizedList byte) (M := option) (n := n))
     table_type_encoding.
 Proof.
-  unfold parse_table_type; eapply parser_sound_weaken.
-  - apply grammar_sound_app.
-    + apply grammar_sound_map; apply parse_reference_type_sound.
-    + apply parse_limits_general_sound.
-  - intros bytes table [types [limits [f [lim [Bytes [[rt [Types Value]] [Limits Result]]]]]]].
-    subst f table types; exists limits; auto.
+  apply parse_table_type_source_sound.
 Qed.
 
 Lemma parse_memory_type_general_sound n :
@@ -54,8 +49,7 @@ Lemma parse_module_table_general_sound n :
   parser_sound (parse_module_table (Toks := SizedList byte) (M := option) (n := n))
     module_table_encoding.
 Proof.
-  unfold parse_module_table; eapply parser_sound_map; [apply parse_table_type_general_sound |].
-  intros bytes table E; exact E.
+  apply parse_module_table_sound.
 Qed.
 
 Lemma parse_module_memory_general_sound n :
@@ -83,13 +77,14 @@ Ltac module_leaf_sound :=
     let head := module_grammar_parser_head p in
     first
       [constr_eq head (@parse_expr); apply wasm_production_parse_expr_sound
-      |constr_eq head (@parse_reference_type); apply parse_reference_type_sound
+      |constr_eq head (@parse_source_reference_type); apply parse_source_reference_sound
       |constr_eq head (@parse_elemkind); apply parse_elemkind_general_sound
       |constr_eq head (@parse_name); apply parse_name_sound
       |constr_eq head (@parse_table_type); apply parse_table_type_general_sound
       |constr_eq head (@parse_memory_type); apply parse_memory_type_general_sound
       |constr_eq head (@parse_global_type); apply parse_global_type_sound
       |constr_eq head (@parse_function_type); apply parse_function_type_sound
+      |constr_eq head (@parse_recursive_type); apply parse_recursive_type_source_sound
       |constr_eq head (@parse_module_table); apply parse_module_table_general_sound
       |constr_eq head (@parse_module_mem); apply parse_module_memory_general_sound
       |constr_eq head (@parse_module_global); apply parse_module_global_sound
@@ -232,7 +227,7 @@ Ltac module_section_sound :=
     parse_elemsec, parse_datacountsec, parse_codesec, parse_datasec;
   apply grammar_sound_tag; apply parse_section_payload_sound;
   first [apply parse_vec_sound;
-    first [apply parse_function_type_sound |apply parse_import_general_sound
+    first [apply parse_recursive_type_source_sound |apply parse_import_general_sound
       |apply parse_index_sound |apply parse_module_table_general_sound
       |apply parse_module_memory_general_sound |apply parse_module_global_sound
       |apply parse_export_general_sound |apply parse_element_general_sound

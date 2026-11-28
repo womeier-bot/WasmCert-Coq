@@ -43,7 +43,8 @@ Proof.
 Qed.
 
 Definition global_type_encoding bytes gt :=
-  bytes = binary_of_global_type gt /\ gt.(tg_t) <> T_bot.
+  exists payload, bytes = payload ++ binary_of_mutability gt.(tg_mut) /\
+    value_type_encoding payload gt.(tg_t).
 
 Theorem parse_global_type_complete n :
   parser_complete
@@ -58,11 +59,11 @@ Proof.
   - eapply parser_complete_map; [apply parse_value_type_complete |].
     intros bytes f [t [E Value]]; exists t; auto.
   - intros k lt; simpl; apply parser_complete_le_lower; apply parse_mut_complete.
-  - intros bytes [mut t] [Bytes Valid].
-    exists (binary_of_value_type t :: nil), (binary_of_mutability mut),
+  - intros bytes [mut t] [payload [Bytes Valid]].
+    exists payload, (binary_of_mutability mut),
       (fun mut => Build_global_type mut t), mut.
     split; [exact Bytes |]. split.
-    + exists t; split; [split; [reflexivity |exact Valid] |reflexivity].
+    + exists t; split; [exact Valid |reflexivity].
     + split; reflexivity.
 Qed.
 
@@ -79,8 +80,8 @@ Proof.
   - eapply parser_sound_map; [apply parse_value_type_sound |].
     intros bytes t E; exists t; auto.
   - intros k lt; simpl; apply parser_sound_le_lower; apply parse_mut_sound.
-  - intros first second f mut [t [[Bytes Valid] Value]] Mut.
-    subst first second f; split; [reflexivity |exact Valid].
+  - intros first second f mut [t [Valid Value]] Mut.
+    subst second f. exists first. auto.
 Qed.
 
 Definition global_encoding bytes g :=
@@ -125,7 +126,7 @@ Proof.
 Qed.
 
 Definition global_binary_wf g :=
-  g.(modglob_type).(tg_t) <> T_bot /\ expression_binary_wf g.(modglob_init).
+  source_value_binary_wf g.(modglob_type).(tg_t) /\ expression_binary_wf g.(modglob_init).
 
 Theorem binary_of_module_global_encoding g :
   global_binary_wf g -> global_encoding (binary_of_module_global g) g.
@@ -133,7 +134,8 @@ Proof.
   intros [TypeWf ExprWf].
   exists (binary_of_global_type g.(modglob_type)), (binary_of_expr g.(modglob_init)).
   split; [reflexivity |]. split.
-  - split; [reflexivity |exact TypeWf].
+  - exists (binary_of_value_type g.(modglob_type).(tg_t)).
+    split; [reflexivity |now apply binary_of_source_value_encoding].
   - now apply binary_of_expr_encoding.
 Qed.
 

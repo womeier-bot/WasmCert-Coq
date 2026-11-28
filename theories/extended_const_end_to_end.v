@@ -8,6 +8,7 @@ From Wasm Require Import datatypes binary_format_parser binary_format_printer
   binary_format_module_complete binary_format_module_roundtrip
   module_validation_complete instantiation_func instantiation_spec
   interp_instantiate_sound instantiation_sound extended_const_complete.
+From Wasm Require Import canonical_import_properties.
 
 Section Host.
 Context `{ho : host}.
@@ -18,7 +19,7 @@ Theorem binary_valid_module_instantiation_complete bytes m hs s
   module_typing m t_imps_mod t_exps ->
   store_typing s ->
   List.Forall2 (external_typing s) v_imps t_imps ->
-  List.Forall2 import_subtyping t_imps t_imps_mod ->
+  canonical_module_imports s m t_imps ->
   exists s' f es,
     run_parse_module bytes = Some m /\
     interp_instantiate hs s m v_imps =
@@ -46,7 +47,7 @@ Corollary printed_valid_module_instantiation_complete m hs s
   module_typing m t_imps_mod t_exps ->
   store_typing s ->
   List.Forall2 (external_typing s) v_imps t_imps ->
-  List.Forall2 import_subtyping t_imps t_imps_mod ->
+  canonical_module_imports s m t_imps ->
   exists s' f es,
     run_parse_module (binary_of_module m) = Some m /\
     interp_instantiate hs s m v_imps =
@@ -67,7 +68,7 @@ Theorem binary_valid_module_configuration_complete bytes m hs s
   module_typing m t_imps_mod t_exps ->
   store_typing s ->
   List.Forall2 (external_typing s) v_imps t_imps ->
-  List.Forall2 import_subtyping t_imps t_imps_mod ->
+  canonical_module_imports s m t_imps ->
   exists s' f code,
     run_parse_module bytes = Some m /\
     interp_instantiate hs s m v_imps =

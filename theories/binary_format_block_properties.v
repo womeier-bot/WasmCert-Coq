@@ -5,6 +5,7 @@ From Wasm Require Import binary_format_parser binary_format_printer
   binary_parser_combinator_properties binary_format_parser_properties
   leb128 leb128_properties leb128_printer_properties.
 From Wasm Require Import datatypes binary_format_language_properties.
+From Wasm Require Export binary_format_reference_properties.
 
 Local Notation byte := Byte.byte.
 
@@ -19,29 +20,27 @@ Proof.
 Qed.
 
 Lemma parse_reference_type_sound n :
-  parser_sound (parse_reference_type (Toks := SizedList byte) (M := option) (n := n))
-    (fun bs t => bs = binary_of_reference_type t :: nil).
+  parser_sound (parse_source_reference_type (Toks := SizedList byte) (M := option) (n := n))
+    source_reference_encoding.
 Proof.
-  unfold parse_reference_type. apply parser_sound_alt.
-  all: eapply parser_sound_cmap; [apply parser_sound_exact_byte |].
-  all: intros bs b [Bytes _]; subst; reflexivity.
+  apply parse_source_reference_sound.
 Qed.
 
 Lemma parse_value_type_sound n :
   parser_sound (parse_value_type (Toks := SizedList byte) (M := option) (n := n))
-    (fun bs t => bs = binary_of_value_type t :: nil /\ t <> T_bot).
+    source_value_encoding.
 Proof.
   unfold parse_value_type. apply parser_sound_alt; [|apply parser_sound_alt].
   - eapply parser_sound_map; [apply parse_number_type_sound |].
-    intros bs t Bytes. split; [exact Bytes |discriminate].
+    intros bs t Bytes. exact Bytes.
   - eapply parser_sound_map with
       (P := fun bs t => bs = binary_of_vector_type t :: nil).
     + unfold parse_vector_type.
       eapply parser_sound_cmap; [apply parser_sound_exact_byte |].
       intros bs b [Bytes _]; exact Bytes.
-    + intros bs t Bytes. destruct t. split; [exact Bytes |discriminate].
+    + intros bs t Bytes. destruct t. exact Bytes.
   - eapply parser_sound_map; [apply parse_reference_type_sound |].
-    intros bs t Bytes. split; [exact Bytes |discriminate].
+    intros bs t Bytes. exact Bytes.
 Qed.
 
 Definition block_index_encoding bs x :=
@@ -121,7 +120,7 @@ Definition block_type_encoding bs bt :=
   | BT_id x => block_index_encoding bs x
   | BT_valtype None => bs = Byte.x40 :: nil
   | BT_valtype (Some t) =>
-      bs = binary_of_value_type t :: nil /\ t <> T_bot
+      source_value_encoding bs t
   end.
 
 Theorem parse_block_type_sound n :
@@ -148,12 +147,23 @@ Proof.
     pose proof (N2Z.is_nonneg (Byte.to_N b)); lia.
 Qed.
 
-Lemma value_type_byte_negative t :
-  t <> T_bot ->
-  (64 <= Byte.to_N (binary_of_value_type t) < 128)%N.
+Lemma value_type_byte_negative bs t :
+  source_value_encoding bs t ->
+  exists b rest, bs = b :: rest /\ (99 <= Byte.to_N b < 128)%N.
 Proof.
-  destruct t as [nt|vt|rt|]; try destruct nt; try destruct vt; try destruct rt;
-    vm_compute; intuition discriminate.
+  destruct t as [nt|vt|rt|]; simpl; intro Encoding; try contradiction.
+  - subst bs; destruct nt; eexists; exists nil; repeat split;
+      try reflexivity; vm_compute; intuition discriminate.
+  - subst bs; destruct vt; eexists; exists nil; repeat split;
+      try reflexivity; vm_compute; intuition discriminate.
+  - inversion Encoding; subst.
+    + destruct H as [[abstract [[b [Bytes Heap]] Equal]]|[[Bytes Equal]|[Bytes Equal]]].
+      * subst bs. exists b, nil. split; [reflexivity|].
+        inversion Heap; vm_compute; intuition discriminate.
+      * subst bs. exists Byte.x69, nil. split; [reflexivity|vm_compute; intuition discriminate].
+      * subst bs. exists Byte.x74, nil. split; [reflexivity|vm_compute; intuition discriminate].
+    + exists (if nullable then Byte.x63 else Byte.x64), bytes.
+      split; [reflexivity|]. destruct nullable; vm_compute; intuition discriminate.
 Qed.
 
 Theorem parse_block_index_full_complete n :
@@ -168,18 +178,19 @@ Proof.
     intros bs b [Bytes _]; exact Bytes.
   - eapply parser_complete_alt_right with
       (P := fun bs bt => exists t, bt = BT_valtype (Some t) /\
-        bs = binary_of_value_type t :: nil /\ t <> T_bot).
+        source_value_encoding bs t).
     + eapply parser_sound_map; [apply parse_value_type_sound |].
-      intros bs t [Bytes Valid]. exists t; auto.
+      intros bs t Enc. exists t; auto.
     + eapply parser_complete_map; [apply parse_block_typeidx_complete |].
       intros bs bt [x [Value Encoding]]. exists x; auto.
     + intros xs ys tail1 tail2 a b
-        [t [Value [Bytes Valid]]] [x [Value' [Encoding _]]] Same.
+        [t [Value Valid]] [x [Value' [Encoding _]]] Same.
+      destruct (value_type_byte_negative _ _ Valid) as [opcode [rest [Bytes Negative]]].
       subst xs.
-      eapply signed_nonnegative_disjoint_negative_byte.
+      eapply (signed_nonnegative_disjoint_negative_byte _ _ opcode).
       * exact Encoding.
       * apply N2Z.is_nonneg.
-      * apply value_type_byte_negative; exact Valid.
+      * lia.
       * symmetry; exact Same.
   - intros xs ys tail1 tail2 a b Bytes
       [x [Value [Encoding _]]] Same.

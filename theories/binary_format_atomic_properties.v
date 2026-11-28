@@ -18,11 +18,13 @@ Definition single_index_opcodes : list (byte * (N -> basic_instruction)) :=
   (x22, BI_local_tee) :: (x23, BI_global_get) :: (x24, BI_global_set) ::
   (x25, BI_table_get) :: (x26, BI_table_set) ::
   (x3f, BI_memory_size) :: (x40, BI_memory_grow) ::
-  (xd2, BI_ref_func) :: nil.
+  (xd2, BI_ref_func) :: (x14, BI_call_ref) :: (x15, BI_return_call_ref) ::
+  (xd5, BI_br_on_null) :: (xd6, BI_br_on_non_null) :: nil.
 
 Definition fixed_control_opcodes : list (byte * basic_instruction) :=
   (x00, BI_unreachable) :: (x01, BI_nop) :: (x0f, BI_return) ::
-  (x1a, BI_drop) :: (x1b, BI_select None) :: (xd1, BI_ref_is_null) :: nil.
+  (x1a, BI_drop) :: (x1b, BI_select None) :: (xd1, BI_ref_is_null) ::
+  (xd4, BI_ref_as_non_null) :: nil.
 
 Inductive control_atomic_encoding : list byte -> basic_instruction -> Prop :=
 | control_fixed : forall opcode be,
@@ -41,14 +43,19 @@ Inductive control_atomic_encoding : list byte -> basic_instruction -> Prop :=
 | control_br_table : forall targets fallback xs x,
     vector_encoding index_encoding targets xs -> index_encoding fallback x ->
     control_atomic_encoding (x0e :: targets ++ fallback) (BI_br_table xs x)
-| control_ref_null : forall t,
+| control_ref_null : forall bytes t,
+    source_heap_encoding bytes t ->
     control_atomic_encoding
-      (xd0 :: binary_format_printer.binary_of_reference_type t :: nil)
+      (xd0 :: bytes)
       (BI_ref_null t)
+| control_i31 : forall bytes opcode be,
+    index_encoding bytes opcode ->
+    In (opcode, be) ((28%N, BI_ref_i31) ::
+      (29%N, BI_i31_get SX_S) :: (30%N, BI_i31_get SX_U) :: nil) ->
+    control_atomic_encoding (xfb :: bytes) be
 | control_select_typed : forall bytes ts,
     vector_encoding
-      (fun bs t => bs = binary_format_printer.binary_of_value_type t :: nil /\
-        t <> T_bot) bytes ts ->
+      source_value_encoding bytes ts ->
     control_atomic_encoding (x1c :: bytes) (BI_select (Some ts)).
 
 Lemma parse_index_sound n :
@@ -100,25 +107,82 @@ Proof.
     unfold single_index_opcodes; simpl; tauto.
 Qed.
 
+Lemma assert_u32_sound n k :
+  parser_sound
+    (assert_u32 (Toks := SizedList byte) (M := option) (n := n) k)
+    (fun bs x => index_encoding bs k /\ x = k).
+Proof.
+  unfold assert_u32.
+  eapply parser_sound_guardM; [apply parse_index_sound |].
+  intros bs x y Encoding E.
+  destruct (N.eqb x k) eqn:Equal; [|discriminate].
+  apply N.eqb_eq in Equal; subst.
+  inversion E; subst. auto.
+Qed.
+
+Lemma i31_subopcode_sound n opcode be :
+  In (opcode, be) ((28%N, BI_ref_i31) ::
+    (29%N, BI_i31_get SX_S) :: (30%N, BI_i31_get SX_U) :: nil) ->
+  parser_sound
+    (Combinators.cmap be
+      (assert_u32 (Toks := SizedList byte) (M := option) (n := n) opcode))
+    (fun bs value => index_encoding bs opcode /\ value = be).
+Proof.
+  intro Op. eapply parser_sound_cmap; [apply assert_u32_sound|].
+  intros bs code [Enc _]. auto.
+Qed.
+
 Lemma parse_reference_instruction_sound n :
   parser_sound
     (parse_reference_instruction (Toks := SizedList byte) (M := option) (n := n))
     control_atomic_encoding.
 Proof.
   unfold parse_reference_instruction.
-  apply parser_sound_alt; [|apply parser_sound_alt].
+  apply parser_sound_alt; [|apply parser_sound_alt; [|apply parser_sound_alt;
+    [|apply parser_sound_alt; [|apply parser_sound_alt; [|apply parser_sound_alt;
+      [|apply parser_sound_alt]]]]]].
+  8: { unfold parse_br_on_null, parse_labelidx.
+       apply single_index_instruction_sound.
+       unfold single_index_opcodes; simpl; tauto. }
   - unfold parse_ref_null.
     apply parser_sound_prefix_byte with
       (Q := fun bs be => exists t,
-        bs = binary_format_printer.binary_of_reference_type t :: nil /\
+        source_heap_encoding bs t /\
         be = BI_ref_null t).
     + intros k lt; simpl. apply parser_sound_le_lower.
-      eapply parser_sound_map; [apply parse_reference_type_sound |].
+      eapply parser_sound_map; [apply parse_source_heap_sound |].
       intros bs t Bytes; exists t; auto.
-    + intros bs be [t [Bytes Value]]; subst; constructor.
+    + intros bs be [t [Encoding Value]]; subst; now constructor.
   - unfold parse_ref_is_null. apply fixed_control_instruction_sound.
     unfold fixed_control_opcodes; simpl; tauto.
   - unfold parse_ref_func, parse_funcidx.
+    apply single_index_instruction_sound.
+    unfold single_index_opcodes; simpl; tauto.
+  - unfold parse_ref_as_non_null. apply fixed_control_instruction_sound.
+    unfold fixed_control_opcodes; simpl; tauto.
+  - unfold parse_ref_i31.
+    eapply parser_sound_cmap with
+      (P := fun bs _ => exists payload, bs = xfb :: payload /\ index_encoding payload 28%N).
+    + apply parser_sound_prefix_byte with (Q := fun bs _ => index_encoding bs 28%N).
+      * intros k lt; simpl. apply parser_sound_le_lower.
+        eapply parser_sound_weaken; [apply assert_u32_sound|].
+        intros bs value [Enc _]. exact Enc.
+      * intros bs value Enc. exists bs. auto.
+    + intros bs value [payload [Bytes Enc]]. subst bs.
+      apply control_i31 with (opcode := 28%N); [exact Enc|simpl; tauto].
+  - unfold parse_i31_get.
+    apply parser_sound_prefix_byte with
+      (Q := fun bs be => exists opcode, index_encoding bs opcode /\
+        In (opcode, be) ((28%N, BI_ref_i31) ::
+          (29%N, BI_i31_get SX_S) :: (30%N, BI_i31_get SX_U) :: nil)).
+    + intros k lt; simpl. apply parser_sound_le_lower.
+      apply parser_sound_alt.
+      * eapply parser_sound_cmap; [apply assert_u32_sound|].
+        intros bs code [Enc _]. exists 29%N. split; [exact Enc|simpl; tauto].
+      * eapply parser_sound_cmap; [apply assert_u32_sound|].
+        intros bs code [Enc _]. exists 30%N. split; [exact Enc|simpl; tauto].
+    + intros bs be [opcode [Enc Op]]. now apply control_i31 with (opcode := opcode).
+  - unfold parse_br_on_non_null, parse_labelidx.
     apply single_index_instruction_sound.
     unfold single_index_opcodes; simpl; tauto.
 Qed.
@@ -138,8 +202,7 @@ Proof.
     apply parser_sound_prefix_byte with
       (Q := fun bs be => exists ts,
         vector_encoding
-          (fun bs t => bs = binary_format_printer.binary_of_value_type t :: nil /\
-            t <> T_bot) bs ts /\ be = BI_select (Some ts)).
+          source_value_encoding bs ts /\ be = BI_select (Some ts)).
     + intros k lt; simpl. apply parser_sound_le_lower.
       eapply parser_sound_map.
       * apply parse_vec_sound; apply parse_value_type_sound.
@@ -225,19 +288,6 @@ Proof.
     + intros a k lt; apply Hq.
     + intros xs ys a b E E'; now apply (Combine xs ys a b).
   - auto.
-Qed.
-
-Lemma assert_u32_sound n k :
-  parser_sound
-    (assert_u32 (Toks := SizedList byte) (M := option) (n := n) k)
-    (fun bs x => index_encoding bs k /\ x = k).
-Proof.
-  unfold assert_u32.
-  eapply parser_sound_guardM; [apply parse_index_sound |].
-  intros bs x y Encoding E.
-  destruct (N.eqb x k) eqn:Equal; [|discriminate].
-  apply N.eqb_eq in Equal; subst.
-  inversion E; subst. auto.
 Qed.
 
 Definition bulk_prefix bs k :=

@@ -204,7 +204,7 @@ Qed.
 
 Lemma parse_typesec_wrapper_printed_complete n :
   parser_complete (parse_typesec_wrapper (Toks := SizedList byte) (M := option) (n := n))
-    (printed_encoding (section_list_binary_wf function_type_binary_wf binary_of_functype)
+    (printed_encoding (section_list_binary_wf recursive_type_binary_wf binary_of_recursive_type)
       binary_of_typesec).
 Proof.
   apply (complete_printed_encoding _ type_section_encoding).
@@ -215,7 +215,7 @@ Qed.
 Lemma parse_tablesec_wrapper_printed_complete n :
   parser_complete (parse_tablesec_wrapper (Toks := SizedList byte) (M := option) (n := n))
     (printed_encoding
-      (section_list_binary_wf (fun t => limits_binary_wf t.(modtab_type).(tt_limits))
+      (section_list_binary_wf module_table_binary_wf
         binary_of_module_table) binary_of_tablesec).
 Proof.
   apply (complete_printed_encoding _ table_section_encoding).
@@ -248,11 +248,11 @@ Definition start_binary_wf s :=
   binary_index_wf s.(modstart_func) /\ binary_vector_length_wf (binary_of_module_start s).
 
 Record module_binary_wf (m : module) : Prop := {
-  mbw_types : section_list_binary_wf function_type_binary_wf binary_of_functype m.(mod_types);
+  mbw_types : section_list_binary_wf recursive_type_binary_wf binary_of_recursive_type m.(mod_types);
   mbw_imports : section_list_binary_wf import_binary_wf binary_of_module_import m.(mod_imports);
   mbw_functions : section_list_binary_wf binary_index_wf binary_of_typeidx
     (List.map modfunc_type m.(mod_funcs));
-  mbw_tables : section_list_binary_wf (fun t => limits_binary_wf t.(modtab_type).(tt_limits))
+  mbw_tables : section_list_binary_wf module_table_binary_wf
     binary_of_module_table m.(mod_tables);
   mbw_memories : section_list_binary_wf (fun mm => limits_binary_wf mm.(modmem_type))
     binary_of_module_mem m.(mod_mems);

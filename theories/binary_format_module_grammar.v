@@ -106,9 +106,9 @@ Proof.
   - intros xs ys a b Pa Qb; exists xs, ys; auto.
 Qed.
 
-Definition reference_encoding bytes rt := bytes = binary_of_reference_type rt :: nil.
+Definition reference_encoding := source_reference_encoding.
 Definition mutability_encoding bytes mut := bytes = binary_of_mutability mut.
-Definition elemkind_encoding bytes rt := bytes = x00 :: nil /\ rt = T_funcref.
+Definition elemkind_encoding bytes rt := bytes = x00 :: nil /\ rt = Ref_type false HT_func.
 
 Definition import_descriptor_encoding :=
   fun bytes desc =>
@@ -136,7 +136,7 @@ Definition element_legacy_initializers indices :=
 
 Definition element0_encoding :=
   application_encoding
-    (mapped_encoding (fun es indices => Build_module_element T_funcref
+    (mapped_encoding (fun es indices => Build_module_element (Ref_type false HT_func)
       (element_legacy_initializers indices) (ME_active 0%N es)) Expression)
     element_indices_encoding.
 Definition element1_encoding :=
@@ -205,7 +205,7 @@ Definition section_with_custom_encoding {A} tag (P : list byte -> A -> Prop) :=
 Definition module_sections_encoding : list byte -> module_section_results unit -> Prop :=
   let header := fun bytes (_ : unit) => bytes = magic ++ version in
   let types := optional_sequence_encoding header
-    (section_with_custom_encoding x01 (vector_encoding function_type_encoding)) in
+    (section_with_custom_encoding x01 (vector_encoding declaration_recursive_encoding)) in
   let imports := optional_sequence_encoding types
     (section_with_custom_encoding x02 (vector_encoding module_import_encoding)) in
   let functions := optional_sequence_encoding imports

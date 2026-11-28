@@ -7,6 +7,31 @@ From Wasm Require Import binary_format_printer binary_format_parser
   leb128_unsigned_printer_properties binary_parser_combinator_properties.
 From parseque Require Import Parseque.
 
+Theorem binary_of_heap_typeidx_roundtrip x bs :
+  binary_of_heap_typeidx x = Some bs ->
+  run_parse_heap_typeidx bs = Some x.
+Proof.
+  unfold binary_of_heap_typeidx.
+  destruct (N.leb x 4294967295) eqn:Range; [|discriminate].
+  intro E; inversion E; subst.
+  apply heap_index_encoder_parser_roundtrip.
+  now apply N.leb_le.
+Qed.
+
+Theorem binary_of_heap_typeidx_defined x :
+  (exists bs, binary_of_heap_typeidx x = Some bs) <->
+  (x <= 4294967295)%N.
+Proof.
+  unfold binary_of_heap_typeidx.
+  destruct (N.leb x 4294967295) eqn:Range.
+  - split; [intro H; now apply N.leb_le |].
+    intro H. eexists; reflexivity.
+  - split.
+    + intros [bs E]. discriminate.
+    + intro H. apply N.leb_gt in Range.
+      lia.
+Qed.
+
 Theorem binary_of_i32_roundtrip x :
   @run option _ _ _ _ Byte.byte tokBytes i32
     (binary_of_i32 x) (fun _ => parse_s32) = Some x.

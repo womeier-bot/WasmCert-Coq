@@ -18,17 +18,19 @@ Proof.
   intros [Control|[Bulk|[Numeric|Memory]]].
   - { destruct Control.
       - unfold fixed_control_opcodes in H; cbn [In] in H.
-        destruct H as [E|[E|[E|[E|[E|[E|E]]]]]]; try contradiction;
+         destruct H as [E|[E|[E|[E|[E|[E|[E|E]]]]]]]; try contradiction;
           inversion E; subst opcode be;
           eexists; exists nil; repeat split; discriminate.
       - unfold single_index_opcodes in H; cbn [In] in H.
-        destruct H as [E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|E]]]]]]]]]]]]]];
+         destruct H as [E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|
+           [E|[E|[E|[E|E]]]]]]]]]]]]]]]]]];
           try contradiction; inversion E; subst opcode make;
           eexists; exists bytes; repeat split; discriminate.
       - exists x11, (types ++ tables); repeat split; discriminate.
       - exists x13, (types ++ tables); repeat split; discriminate.
       - exists x0e, (targets ++ fallback); repeat split; discriminate.
-      - eexists; eexists; repeat split; discriminate.
+       - eexists; eexists; repeat split; discriminate.
+       - exists xfb, bytes; repeat split; discriminate.
       - exists x1c, bytes; repeat split; discriminate. }
   - destruct Bulk; destruct H0 as [header [Parts E]]; subst prefix;
       exists xfc; eexists; repeat split; discriminate.

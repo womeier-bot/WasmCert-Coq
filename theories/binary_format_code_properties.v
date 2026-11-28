@@ -14,8 +14,8 @@ Local Notation byte := Byte.byte.
 Local Notation Expression := (expression_encoding wasm_atomic_encoding block_type_encoding).
 
 Definition local_declaration_encoding bytes (decl : N * value_type) :=
-  exists header, bytes = header ++ (binary_of_value_type (snd decl) :: nil) /\
-    index_encoding header (fst decl) /\ snd decl <> T_bot.
+  exists header payload, bytes = header ++ payload /\
+    index_encoding header (fst decl) /\ value_type_encoding payload (snd decl).
 
 Definition local_declarations_total (decls : list (N * value_type)) :=
   fold_left N.add (List.map fst decls) 0%N.
@@ -52,10 +52,10 @@ Proof.
     (P := index_encoding) (Q := fun _ => value_type_encoding).
   - apply leb128_properties.parse_u32_prefix_complete.
   - intros count k lt; simpl; apply parser_complete_le_lower; apply parse_value_type_complete.
-  - intros bytes count t [header [Bytes [E Valid]]].
-    exists header, (binary_of_value_type t :: nil).
+  - intros bytes count t [header [payload [Bytes [E Valid]]]].
+    exists header, payload.
     split; [exact Bytes |]. split; [exact E |].
-    split; [reflexivity |exact Valid].
+    exact Valid.
 Qed.
 
 Lemma parse_locals_sound n :
@@ -68,8 +68,8 @@ Proof.
     (P := index_encoding) (Q := fun _ => value_type_encoding).
   - apply parse_index_sound.
   - intros count k lt; simpl; apply parser_sound_le_lower; apply parse_value_type_sound.
-  - intros header bytes count t E [Bytes Valid]; subst bytes.
-    exists header; simpl; auto.
+  - intros header bytes count t E Valid.
+    exists header, bytes; simpl; auto.
 Qed.
 
 Theorem parse_code_func_complete n :
@@ -222,9 +222,9 @@ Proof.
 Qed.
 
 Lemma bunch_locals_aux_types types current count acc :
-  Forall (fun t => t <> T_bot) types -> current <> T_bot ->
-  Forall (fun decl => snd decl <> T_bot) acc ->
-  Forall (fun decl => snd decl <> T_bot)
+  Forall source_value_binary_wf types -> source_value_binary_wf current ->
+  Forall (fun decl => source_value_binary_wf (snd decl)) acc ->
+  Forall (fun decl => source_value_binary_wf (snd decl))
     (bunch_locals_aux current count acc types).
 Proof.
   intros Types; revert current count acc; induction Types;
@@ -235,8 +235,8 @@ Proof.
 Qed.
 
 Lemma bunch_locals_types types :
-  Forall (fun t => t <> T_bot) types ->
-  Forall (fun decl => snd decl <> T_bot) (bunch_locals types).
+  Forall source_value_binary_wf types ->
+  Forall (fun decl => source_value_binary_wf (snd decl)) (bunch_locals types).
 Proof.
   intro Types; destruct Types; [constructor |].
   apply bunch_locals_aux_types; try assumption; constructor.
@@ -280,7 +280,7 @@ Proof.
 Qed.
 
 Theorem binary_of_code_func_encoding types es :
-  Forall (fun t => t <> T_bot) types ->
+  Forall source_value_binary_wf types ->
   (N.of_nat (length types) < 4294967296)%N ->
   expression_binary_wf es ->
   code_func_encoding (binary_of_code_func types es) (types, es).
@@ -299,12 +299,12 @@ Proof.
       - constructor.
       - inversion Bounds as [|decl decls Bound Tail]; subst.
         simpl; constructor.
-        + exists (binary_of_idx (N.of_nat n)); split.
+         + exists (binary_of_idx (N.of_nat n)), (binary_of_value_type t); split.
           * cbn [binary_of_local]; rewrite binary_nat_conversion; reflexivity.
           * split.
             -- apply binary_of_index_encoding; unfold binary_index_wf; simpl in Bound.
                change (N.of_nat n <= 4294967295)%N; lia.
-            -- exact TypeValid.
+             -- now apply binary_of_source_value_encoding.
         + apply IH; exact Tail. }
     exists (binary_of_idx (N.of_nat (length (bunch_locals types)))),
       (concat (List.map binary_of_local (bunch_locals types))).
@@ -336,7 +336,7 @@ Proof.
 Qed.
 
 Definition code_binary_wf (func : module_func) :=
-  Forall (fun t => t <> T_bot) func.(modfunc_locals) /\
+  Forall source_value_binary_wf func.(modfunc_locals) /\
   (N.of_nat (length func.(modfunc_locals)) < 4294967296)%N /\
   expression_binary_wf func.(modfunc_body) /\
   binary_vector_length_wf

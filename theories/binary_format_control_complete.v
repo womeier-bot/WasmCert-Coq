@@ -89,8 +89,11 @@ Proof.
     exists first, second, x, y; auto.
 Qed.
 
+From Wasm Require Import binary_format_reference_properties binary_format_language_properties.
+
 Definition ref_null_instruction_encoding bytes be :=
-  exists t, bytes = xd0 :: binary_of_reference_type t :: nil /\ be = BI_ref_null t.
+  exists payload t, bytes = xd0 :: payload /\
+    source_heap_encoding payload t /\ be = BI_ref_null t.
 
 Lemma parse_ref_null_complete n :
   parser_complete
@@ -100,13 +103,36 @@ Proof.
   unfold parse_ref_null.
   eapply parser_complete_prefix_byte with
     (Q := fun bytes be => exists t,
-      bytes = binary_of_reference_type t :: nil /\ be = BI_ref_null t).
+      source_heap_encoding bytes t /\ be = BI_ref_null t).
   - intros k lt; simpl. apply parser_complete_le_lower.
-    eapply parser_complete_map; [apply parse_reference_type_complete |].
+    eapply parser_complete_map; [apply parse_source_heap_complete |].
     intros bytes be [t [E Value]]; exists t; auto.
-  - intros bytes be [t [Bytes Value]].
-    exists (binary_of_reference_type t :: nil); split; [exact Bytes |].
-    exists t; auto.
+  - intros bytes be [payload [t [Bytes [Enc Value]]]].
+    exists payload; split; [exact Bytes |]. exists t; auto.
+Qed.
+
+Lemma parse_ref_as_non_null_complete n :
+  parser_complete
+    (parse_reference_instruction (Toks := SizedList byte) (M := option) (n := n))
+    (fun bytes value => bytes = xd4 :: nil /\ value = BI_ref_as_non_null).
+Proof.
+  unfold parse_reference_instruction.
+  byte_type_dispatch xd4 (fixed_instruction_complete n xd4 BI_ref_as_non_null)
+    (fixed_encoding_head xd4 BI_ref_as_non_null).
+Qed.
+
+Lemma parse_ref_branch_complete n opcode make :
+  In (opcode, make) ((xd5, BI_br_on_null) :: (xd6, BI_br_on_non_null) :: nil) ->
+  parser_complete
+    (parse_reference_instruction (Toks := SizedList byte) (M := option) (n := n))
+    (indexed_instruction_encoding opcode make).
+Proof.
+  intros [Equal|[Equal|Impossible]]; try contradiction;
+    inversion Equal; subst opcode make; unfold parse_reference_instruction.
+  - byte_type_dispatch xd5 (indexed_instruction_complete n xd5 BI_br_on_null)
+      (indexed_instruction_head xd5 BI_br_on_null).
+  - byte_type_dispatch xd6 (indexed_instruction_complete n xd6 BI_br_on_non_null)
+      (indexed_instruction_head xd6 BI_br_on_non_null).
 Qed.
 
 Definition typed_select_instruction_encoding bytes be :=
@@ -285,6 +311,96 @@ Proof.
   unfold observe_prefix in H. rewrite Run in H; simpl in H.
   unfold output_bytes, input_bytes in Rest.
   rewrite Value, Rest in H. symmetry; exact H.
+Qed.
+
+Lemma index_encoding_prefix_identity xs ys tail1 tail2 x y :
+  index_encoding xs x -> index_encoding ys y ->
+  xs ++ tail1 = ys ++ tail2 -> x = y.
+Proof.
+  intros X Y Equal.
+  pose proof (index_encoding_decode_suffix xs x X tail1) as Left.
+  pose proof (index_encoding_decode_suffix ys y Y tail2) as Right.
+  rewrite Equal, Right in Left. now inversion Left.
+Qed.
+
+Definition i31_instruction_encoding code (be : basic_instruction) bytes value :=
+  exists payload, bytes = xfb :: payload /\ index_encoding payload code /\ value = be.
+
+Lemma parse_ref_i31_complete n :
+  parser_complete
+    (parse_ref_i31 (Toks := SizedList byte) (M := option) (n := n))
+    (i31_instruction_encoding 28%N BI_ref_i31).
+Proof.
+  unfold parse_ref_i31, i31_instruction_encoding, Combinators.cmap.
+  eapply parser_complete_map with
+    (P := fun bytes code => exists payload,
+      bytes = xfb :: payload /\ index_encoding payload 28%N /\ code = 28%N).
+  - apply parser_complete_prefix_byte with
+      (Q := fun bytes code => index_encoding bytes 28%N /\ code = 28%N).
+    + intros k Bound; simpl. apply parser_complete_le_lower. apply assert_u32_complete.
+    + intros bytes code [payload [Bytes Facts]]. exists payload; auto.
+  - intros bytes value [payload [Bytes [Enc Equal]]].
+    exists 28%N. split; [exists payload; auto|exact Equal].
+Qed.
+
+Lemma parse_i31_get_complete n code be :
+  (code = 29%N /\ be = BI_i31_get SX_S) \/
+  (code = 30%N /\ be = BI_i31_get SX_U) ->
+  parser_complete
+    (parse_i31_get (Toks := SizedList byte) (M := option) (n := n))
+    (i31_instruction_encoding code be).
+Proof.
+  intro Opcode. unfold parse_i31_get.
+  apply parser_complete_prefix_byte with
+    (Q := fun bytes value => index_encoding bytes code /\ value = be).
+  - intros k Bound; simpl. apply parser_complete_le_lower.
+    destruct Opcode as [[-> ->]|[-> ->]].
+    + apply parser_complete_alt_left.
+      unfold Combinators.cmap.
+      eapply parser_complete_map; [apply assert_u32_complete|].
+      intros bytes value [Enc Equal]. exists 29%N. auto.
+    + eapply parser_complete_alt_right with
+        (P := fun bytes value => index_encoding bytes 29%N /\ value = BI_i31_get SX_S).
+      * eapply parser_sound_cmap; [apply assert_u32_sound|].
+        intros bytes code [Enc _]. auto.
+      * unfold Combinators.cmap.
+        eapply parser_complete_map; [apply assert_u32_complete|].
+        intros bytes value [Enc Equal]. exists 30%N. auto.
+      * intros xs ys tail1 tail2 a b [X _] [Y _] Equal.
+        pose proof (index_encoding_prefix_identity _ _ _ _ _ _ X Y Equal).
+        discriminate.
+  - intros bytes value [payload [Bytes Facts]]. exists payload; auto.
+Qed.
+
+Lemma parse_reference_i31_complete n code be :
+  In (code, be) ((28%N, BI_ref_i31) ::
+    (29%N, BI_i31_get SX_S) :: (30%N, BI_i31_get SX_U) :: nil) ->
+  parser_complete
+    (parse_reference_instruction (Toks := SizedList byte) (M := option) (n := n))
+    (i31_instruction_encoding code be).
+Proof.
+  intro Opcode. unfold parse_reference_instruction.
+  do 4 (eapply parser_complete_skip_initial;
+    [numeric_initial
+      |intros bytes value [payload [Bytes _]]; exists xfb, payload;
+        split; [exact Bytes|discriminate]|]).
+  destruct Opcode as [Equal|[Equal|[Equal|Impossible]]]; try contradiction;
+    inversion Equal; subst code be.
+  - apply parser_complete_alt_left. apply parse_ref_i31_complete.
+  all: eapply parser_complete_alt_right with
+    (P := i31_instruction_encoding 28%N BI_ref_i31).
+  all: try solve [
+    unfold parse_ref_i31;
+    eapply parser_sound_cmap with
+      (P := fun bytes _ => exists payload, bytes = xfb :: payload /\ index_encoding payload 28%N);
+    [apply parser_sound_prefix_byte with (Q := fun bytes code => index_encoding bytes 28%N /\ code = 28%N);
+      [intros k Bound; simpl; apply parser_sound_le_lower; apply assert_u32_sound
+      |intros bytes code [Enc _]; exists bytes; auto]
+    |intros bytes code [payload Facts]; exists payload; intuition]].
+  all: try solve [apply parser_complete_alt_left; apply parse_i31_get_complete; auto].
+  all: intros xs ys tail1 tail2 a b [p [X [PX _]]] [q [Y [QY _]]] Same;
+    subst xs ys; simpl in Same; injection Same as Same;
+    pose proof (index_encoding_prefix_identity _ _ _ _ _ _ PX QY Same); discriminate.
 Qed.
 
 Definition table_single_opcodes : list (byte * (N -> basic_instruction)) :=

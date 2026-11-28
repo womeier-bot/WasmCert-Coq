@@ -9,6 +9,7 @@ From Wasm Require Import datatypes utf8 binary_format_parser binary_format_print
   binary_format_limits_properties binary_format_global_properties
   binary_format_code_properties binary_format_section_properties
   binary_format_custom_complete.
+From Wasm Require Import binary_format_reference_properties.
 Local Notation byte := Byte.byte.
 
 Definition printed_encoding {A} (Wf : A -> Prop) (print : A -> list byte) bytes value :=
@@ -85,7 +86,7 @@ Qed.
 
 Lemma parse_table_type_printed_complete n :
   parser_complete (parse_table_type (Toks := SizedList byte) (M := option) (n := n))
-    (printed_encoding (fun tt => limits_binary_wf tt.(tt_limits)) binary_of_table_type).
+    (printed_encoding table_type_binary_wf binary_of_table_type).
 Proof.
   apply (complete_printed_encoding _ table_type_encoding).
   - apply parse_table_type_complete.
@@ -103,19 +104,20 @@ Qed.
 
 Lemma parse_global_type_printed_complete n :
   parser_complete (parse_global_type (Toks := SizedList byte) (M := option) (n := n))
-    (printed_encoding (fun gt => gt.(tg_t) <> T_bot) binary_of_global_type).
+    (printed_encoding (fun gt => source_value_binary_wf gt.(tg_t)) binary_of_global_type).
 Proof.
   apply (complete_printed_encoding _ global_type_encoding).
   - apply parse_global_type_complete.
-  - intros gt Valid; split; [reflexivity |exact Valid].
+  - intros gt Valid; exists (binary_of_value_type gt.(tg_t)).
+    split; [reflexivity|now apply binary_of_source_value_encoding].
 Qed.
 
 Definition import_desc_binary_wf desc :=
   match desc with
   | MID_func x => binary_index_wf x
-  | MID_table tabty => limits_binary_wf tabty.(tt_limits)
+  | MID_table tabty => table_type_binary_wf tabty
   | MID_mem mt => limits_binary_wf mt
-  | MID_global gt => gt.(tg_t) <> T_bot
+  | MID_global gt => source_value_binary_wf gt.(tg_t)
   end.
 
 Theorem parse_import_desc_printed_complete n :
@@ -134,15 +136,15 @@ Proof.
     apply (Complete m bound input prefix suffix (MID_func x) Bytes).
     exists x; auto.
   - pose proof (prefixed_printed_complete x01 (parse_table_type (n := n))
-      (fun t => limits_binary_wf t.(tt_limits)) binary_of_table_type MID_table
+      table_type_binary_wf binary_of_table_type MID_table
       (parse_table_type_printed_complete n)) as Leaf.
     assert (Complete : parser_complete
       (parse_import_desc (Toks := SizedList byte) (M := option) (n := n))
-      (fun bytes value => exists a, limits_binary_wf a.(tt_limits) /\
+      (fun bytes value => exists a, table_type_binary_wf a /\
         bytes = x01 :: binary_of_table_type a /\ value = MID_table a)).
     { unfold parse_import_desc.
       byte_type_dispatch x01 Leaf
-        (prefixed_printed_head x01 (fun t => limits_binary_wf t.(tt_limits))
+        (prefixed_printed_head x01 table_type_binary_wf
           binary_of_table_type MID_table). }
     apply (Complete m bound input prefix suffix (MID_table tt) Bytes).
     exists tt; auto.
@@ -159,15 +161,15 @@ Proof.
     apply (Complete m bound input prefix suffix (MID_mem mt) Bytes).
     exists mt; auto.
   - pose proof (prefixed_printed_complete x03 (parse_global_type (n := n))
-      (fun gt => gt.(tg_t) <> T_bot) binary_of_global_type MID_global
+      (fun gt => source_value_binary_wf gt.(tg_t)) binary_of_global_type MID_global
       (parse_global_type_printed_complete n)) as Leaf.
     assert (Complete : parser_complete
       (parse_import_desc (Toks := SizedList byte) (M := option) (n := n))
-      (fun bytes value => exists a, a.(tg_t) <> T_bot /\
+      (fun bytes value => exists a, source_value_binary_wf a.(tg_t) /\
         bytes = x03 :: binary_of_global_type a /\ value = MID_global a)).
     { unfold parse_import_desc.
       byte_type_dispatch x03 Leaf
-        (prefixed_printed_head x03 (fun gt => gt.(tg_t) <> T_bot)
+        (prefixed_printed_head x03 (fun gt => source_value_binary_wf gt.(tg_t))
           binary_of_global_type MID_global). }
     apply (Complete m bound input prefix suffix (MID_global gt) Bytes).
     exists gt; auto.

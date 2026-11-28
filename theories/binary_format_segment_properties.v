@@ -258,12 +258,13 @@ Proof.
 Qed.
 
 Lemma reference_concrete n rt :
-  parser_complete (parse_reference_type (Toks := SizedList byte) (M := option) (n := n))
-    (fun parsed result => parsed = binary_of_reference_type rt :: nil /\ result = rt).
+  source_heap_binary_wf rt.(ref_heap) ->
+  parser_complete (parse_source_reference_type (Toks := SizedList byte) (M := option) (n := n))
+    (fun parsed result => parsed = binary_of_reference_type rt /\ result = rt).
 Proof.
-  apply (complete_concrete _ (fun bytes t => bytes = binary_of_reference_type t :: nil)).
+  intro Wf. apply (complete_concrete _ source_reference_encoding).
   - apply parse_reference_type_complete.
-  - reflexivity.
+  - now apply binary_of_source_reference_encoding.
 Qed.
 
 Lemma index_concrete n index :
@@ -277,6 +278,7 @@ Proof.
 Qed.
 
 Definition element_binary_wf element :=
+  source_heap_binary_wf element.(modelem_type).(ref_heap) /\
   Forall expression_binary_wf element.(modelem_init) /\
   binary_vector_length_wf element.(modelem_init) /\
   Forall (fun es => match to_ref_func es with
@@ -317,37 +319,38 @@ Theorem parse_module_element_printed_complete n :
   parser_complete (parse_module_element (Toks := SizedList byte) (M := option) (n := n))
     (printed_encoding element_binary_wf binary_of_module_elem).
 Proof.
-  intros m bound input prefix suffix [rt inits mode] Bytes [[Exprs [Count [Short Wf]]] Printed].
+  intros m bound input prefix suffix [rt inits mode] Bytes
+    [[RefWf [Exprs [Count [Short Wf]]]] Printed].
   destruct mode as [|index es|].
   - assert (Body : parser_complete (parse_module_element_5 (M := option) (n := n))
       (fun parsed result => parsed =
-        (binary_of_reference_type rt :: nil) ++ binary_of_vec binary_of_expr inits /\
+        binary_of_reference_type rt ++ binary_of_vec binary_of_expr inits /\
         result = Build_module_element rt inits ME_passive)).
     { unfold parse_module_element_5.
       apply concrete_app with (f := fun els => Build_module_element rt els ME_passive) (value := inits);
-        [apply concrete_map with (value := rt); apply reference_concrete |].
+        [apply concrete_map with (value := rt); now apply reference_concrete |].
       now apply expression_vector_concrete. }
     pose proof (asserted_body_complete 5%N _ _ Body) as Leaf.
     assert (Complete : parser_complete (parse_module_element (M := option) (n := n))
       (subopcode_encoding 5%N (fun parsed result => parsed =
-        (binary_of_reference_type rt :: nil) ++ binary_of_vec binary_of_expr inits /\
+        binary_of_reference_type rt ++ binary_of_vec binary_of_expr inits /\
         result = Build_module_element rt inits ME_passive))).
     { unfold parse_module_element; subopcode_dispatch 5%N Leaf. }
     apply (Complete m bound input prefix suffix _ Bytes).
     exists (binary_of_idx 5%N),
-      ((binary_of_reference_type rt :: nil) ++ binary_of_vec binary_of_expr inits).
+      (binary_of_reference_type rt ++ binary_of_vec binary_of_expr inits).
     split; [exact Printed |]. split; [apply binary_of_index_encoding; unfold binary_index_wf; lia |].
     split; reflexivity.
   - destruct Wf as [Index Offset].
     destruct (elem_of_wasm_1_0 (Build_module_element rt inits (ME_active index es)))
       as [shortbytes|] eqn:Legacy.
-    + assert (LegacyShape : index = 0%N /\ rt = T_funcref /\
+    + assert (LegacyShape : index = 0%N /\ rt = Ref_type false HT_func /\
         exists indices, those (List.map to_ref_func inits) = Some indices /\
           shortbytes = x00 :: binary_of_expr es ++ binary_of_vec binary_of_funcidx indices).
       { unfold elem_of_wasm_1_0 in Legacy; cbn [modelem_mode modelem_type modelem_init] in Legacy.
         destruct index; [|discriminate].
-        destruct (rt == T_funcref) eqn:TypeRef; [|discriminate].
-         assert (Equal : rt = T_funcref) by exact (elimT eqP TypeRef).
+        destruct (rt == Ref_type false HT_func) eqn:TypeRef; [|discriminate].
+         assert (Equal : rt = Ref_type false HT_func) by exact (elimT eqP TypeRef).
          subst rt.
          change (match those (List.map to_ref_func inits) with
            | Some ys => Some (x00 :: binary_of_expr es ++ binary_of_vec binary_of_funcidx ys)
@@ -371,9 +374,9 @@ Proof.
           rewrite Length; exact Count. }
       assert (Body : parser_complete (parse_module_element_0 (M := option) (n := n))
         (fun parsed result => parsed = binary_of_expr es ++ binary_of_vec binary_of_funcidx indices /\
-          result = Build_module_element T_funcref inits (ME_active 0%N es))).
+          result = Build_module_element (Ref_type false HT_func) inits (ME_active 0%N es))).
       { rewrite Inits; unfold parse_module_element_0.
-        apply concrete_app with (f := fun fids => Build_module_element T_funcref
+        apply concrete_app with (f := fun fids => Build_module_element (Ref_type false HT_func)
           (List.map (fun index => BI_ref_func index :: nil) fids) (ME_active 0%N es))
           (value := indices);
           [apply concrete_map with (value := es); now apply expr_concrete |exact Indices]. }
@@ -381,7 +384,7 @@ Proof.
       assert (Complete : parser_complete (parse_module_element (M := option) (n := n))
         (subopcode_encoding 0%N (fun parsed result =>
           parsed = binary_of_expr es ++ binary_of_vec binary_of_funcidx indices /\
-          result = Build_module_element T_funcref inits (ME_active 0%N es)))).
+          result = Build_module_element (Ref_type false HT_func) inits (ME_active 0%N es)))).
       { unfold parse_module_element; subopcode_dispatch 0%N Leaf. }
       apply (Complete m bound input prefix suffix _ Bytes).
       exists (binary_of_idx 0%N), (binary_of_expr es ++ binary_of_vec binary_of_funcidx indices).
@@ -390,7 +393,7 @@ Proof.
       * split; [apply binary_of_index_encoding; unfold binary_index_wf; lia |split; reflexivity].
     + assert (Body : parser_complete (parse_module_element_6 (M := option) (n := n))
         (fun parsed result => parsed = ((binary_of_idx index ++ binary_of_expr es) ++
-          (binary_of_reference_type rt :: nil)) ++ binary_of_vec binary_of_expr inits /\
+          binary_of_reference_type rt) ++ binary_of_vec binary_of_expr inits /\
           result = Build_module_element rt inits (ME_active index es))).
       { unfold parse_module_element_6.
         apply concrete_app with
@@ -401,39 +404,39 @@ Proof.
               (f := fun es t els => Build_module_element t els (ME_active index es)) (value := es).
             * apply concrete_map with (value := index); now apply index_concrete.
             * now apply expr_concrete.
-          + apply reference_concrete.
+          + now apply reference_concrete.
         - now apply expression_vector_concrete. }
       pose proof (asserted_body_complete 6%N _ _ Body) as Leaf.
       assert (Complete : parser_complete (parse_module_element (M := option) (n := n))
         (subopcode_encoding 6%N (fun parsed result =>
           parsed = ((binary_of_idx index ++ binary_of_expr es) ++
-            (binary_of_reference_type rt :: nil)) ++ binary_of_vec binary_of_expr inits /\
+            binary_of_reference_type rt) ++ binary_of_vec binary_of_expr inits /\
           result = Build_module_element rt inits (ME_active index es)))).
       { unfold parse_module_element; subopcode_dispatch 6%N Leaf. }
       apply (Complete m bound input prefix suffix _ Bytes).
       exists (binary_of_idx 6%N), (((binary_of_idx index ++ binary_of_expr es) ++
-        (binary_of_reference_type rt :: nil)) ++ binary_of_vec binary_of_expr inits).
+        binary_of_reference_type rt) ++ binary_of_vec binary_of_expr inits).
       split.
       * unfold binary_of_module_elem in Printed; simpl in Printed; rewrite Legacy in Printed.
         rewrite Printed; simpl; now repeat rewrite <- app_assoc.
       * split; [apply binary_of_index_encoding; unfold binary_index_wf; lia |split; reflexivity].
   - assert (Body : parser_complete (parse_module_element_7 (M := option) (n := n))
       (fun parsed result => parsed =
-        (binary_of_reference_type rt :: nil) ++ binary_of_vec binary_of_expr inits /\
+        binary_of_reference_type rt ++ binary_of_vec binary_of_expr inits /\
         result = Build_module_element rt inits ME_declarative)).
     { unfold parse_module_element_7.
       apply concrete_app with (f := fun els => Build_module_element rt els ME_declarative) (value := inits);
-        [apply concrete_map with (value := rt); apply reference_concrete |].
+        [apply concrete_map with (value := rt); now apply reference_concrete |].
       now apply expression_vector_concrete. }
     pose proof (asserted_body_complete 7%N _ _ Body) as Leaf.
     assert (Complete : parser_complete (parse_module_element (M := option) (n := n))
       (subopcode_encoding 7%N (fun parsed result => parsed =
-        (binary_of_reference_type rt :: nil) ++ binary_of_vec binary_of_expr inits /\
+        binary_of_reference_type rt ++ binary_of_vec binary_of_expr inits /\
         result = Build_module_element rt inits ME_declarative))).
     { unfold parse_module_element; subopcode_dispatch 7%N Leaf. }
     apply (Complete m bound input prefix suffix _ Bytes).
     exists (binary_of_idx 7%N),
-      ((binary_of_reference_type rt :: nil) ++ binary_of_vec binary_of_expr inits).
+      (binary_of_reference_type rt ++ binary_of_vec binary_of_expr inits).
     split; [exact Printed |]. split; [apply binary_of_index_encoding; unfold binary_index_wf; lia |].
     split; reflexivity.
 Qed.

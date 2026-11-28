@@ -7,6 +7,7 @@ From Wasm Require Import datatypes operations typing opsem type_preservation typ
   typing_inversion subtyping_properties
   binary_format_module_grammar binary_format_module_sound binary_format_module_roundtrip
   binary_format_printer extended_const_end_to_end.
+From Wasm Require Import closed_typing_properties canonical_import_properties.
 
 Section Generic.
 Context `{ho : host}.
@@ -17,9 +18,9 @@ Proof.
   intros [Store Thread].
   destruct (et_thread_typing Thread) as [C [Frame Typed]].
   destruct (Values_typing_inversion Typed) as [ts [Subtype Values]].
-  pose proof (instr_subtyping_size_exact Subtype) as Size.
-  pose proof (values_typing_size Values) as Count.
-  repeat rewrite ssrnat.addn0 in Size; repeat rewrite ssrnat.add0n in Size.
+  pose proof (closed_instr_size_exact _ _ _ _ _ Subtype) as Size.
+  pose proof (closed_values_length _ _ _ Values) as Count.
+  rewrite lift_closed_result_length in Size.
   destruct vs as [|v rest]; [reflexivity |].
   cbn in Count, Size; lia.
 Qed.
@@ -185,7 +186,7 @@ Theorem extracted_valid_binary_configuration_complete source m hs s
   instantiation_spec.module_typing m expected exports ->
   store_typing s ->
   List.Forall2 (external_typing s) imps actual ->
-  List.Forall2 instantiation_spec.import_subtyping actual expected ->
+  canonical_module_imports s m actual ->
   exists s' f code,
     Runtime.run_parse_module_str source = Some m /\
     Runtime.interp_instantiate_wrapper hs s m imps =
@@ -209,7 +210,7 @@ Theorem extracted_valid_binary_execution_complete source m hs s
   instantiation_spec.module_typing m expected exports ->
   store_typing s ->
   List.Forall2 (external_typing s) imps actual ->
-  List.Forall2 instantiation_spec.import_subtyping actual expected ->
+  canonical_module_imports s m actual ->
   exists s' f code,
     Runtime.run_parse_module_str source = Some m /\
     Runtime.interp_instantiate_wrapper hs s m imps =
@@ -236,7 +237,7 @@ Corollary extracted_printed_valid_module_execution_complete m hs s
   instantiation_spec.module_typing m expected exports ->
   store_typing s ->
   List.Forall2 (external_typing s) imps actual ->
-  List.Forall2 instantiation_spec.import_subtyping actual expected ->
+  canonical_module_imports s m actual ->
   exists s' f code,
     Runtime.run_parse_module_str (String.string_of_list_byte (binary_of_module m)) = Some m /\
     Runtime.interp_instantiate_wrapper hs s m imps =

@@ -131,10 +131,10 @@ let () =
        (value A.AT_i32 "0") (value A.AT_i64 "1") = None);
   let tt = A.{ table_address_type = AT_i64;
                table_limits = limits "2" (Some "3");
-               table_element_type = T_funcref } in
+                table_element_type = { ref_nullable = true; ref_heap = HT_func } } in
   let t = some "table64 allocation" (T.allocate tt) in
   check "table64 null initialization"
-    (T.get t (value A.AT_i64 "1") = Some (VAL_ref_null T_funcref));
+     (T.get t (value A.AT_i64 "1") = Some (VAL_ref_null HT_func));
   check "table64 high index bounds failure"
     (T.get t (value A.AT_i64 "18446744073709551615") = None);
   check "table64 rejects i32 index"
@@ -152,7 +152,7 @@ let () =
   check "table64 growth initializes new elements"
     (T.get t'' (value A.AT_i64 "2") = Some (VAL_ref_func (n "8")));
   check "table64 growth respects declared maximum"
-    (T.grow t'' (value A.AT_i64 "1") (VAL_ref_null T_funcref) = None);
+    (T.grow t'' (value A.AT_i64 "1") (VAL_ref_null HT_func) = None);
   let original = Parray.set_gen (Parray.make 4 0) 0 4 (fun i -> i + 1) in
   let snapshot_copy = Parray.set_gen original 1 3 (Parray.get original) in
   check "native block generator sees source snapshot"

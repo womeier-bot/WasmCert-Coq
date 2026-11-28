@@ -34,7 +34,7 @@ Proof.
   unfold primitive_parsers in Member.
   destruct Member as [Member|[Member|[Member|[Member|[Member|[Member|
     [Member|[Member|[Member|[Member|[Member|[Member|[Member|[Member|
-    [Member|Member]]]]]]]]]]]]]]];
+    [Member|[Member|[Member|Member]]]]]]]]]]]]]]]]];
     try contradiction; subst p.
   - apply Control. apply parse_tail_call_control_sound.
   - apply Control. unfold parse_unreachable.
@@ -58,6 +58,12 @@ Proof.
     unfold single_index_opcodes; simpl; tauto.
   - apply Control. unfold parse_call_indirect.
     apply parse_indirect_calls_sound. left; auto.
+  - apply Control. unfold parse_call_ref, parse_typeidx.
+    apply single_index_instruction_sound.
+    unfold single_index_opcodes; simpl; tauto.
+  - apply Control. unfold parse_return_call_ref, parse_typeidx.
+    apply single_index_instruction_sound.
+    unfold single_index_opcodes; simpl; tauto.
   - apply Control; apply parse_reference_instruction_sound.
   - apply Control; apply parse_parametric_instruction_sound.
   - apply Control; apply parse_variable_instruction_sound.

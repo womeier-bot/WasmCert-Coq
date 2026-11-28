@@ -11,7 +11,7 @@ Definition ec_i32 (z : Z) := BI_const_num (VAL_int32 (Wasm_int.int_of_Z i32m z))
 Definition ec_i64 (z : Z) := BI_const_num (VAL_int64 (Wasm_int.int_of_Z i64m z)).
 Definition ec_op t op := BI_binop t (Binop_i op).
 Definition ec_global mut t es := Build_module_global (Build_global_type mut t) es.
-Definition ec_store : store_record := Build_store_record nil nil nil nil nil nil.
+Definition ec_store : store_record := Build_store_record nil nil nil nil nil nil nil.
 Definition ec_chain_values gs :=
   option_map (fun '(_, _, vs) => vs) (interp_global_chain ec_store empty_frame gs).
 

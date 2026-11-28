@@ -255,7 +255,7 @@ Ltac general_section_complete :=
     parse_elemsec, parse_datacountsec, parse_codesec, parse_datasec;
   apply section_with_custom_general_complete; [discriminate |];
   first [apply parse_vec_complete;
-    first [apply parse_function_type_complete |apply parse_import_general_complete
+    first [apply parse_recursive_type_source_complete |apply parse_import_general_complete
       |apply leb128_properties.parse_u32_prefix_complete
       |apply parse_module_table_complete
       |apply parse_module_memory_complete

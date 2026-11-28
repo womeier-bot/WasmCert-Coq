@@ -198,6 +198,20 @@ Proof.
   now apply unsigned_leb_addressing.
 Qed.
 
+Theorem parse_s33_prefix_sound n :
+  parser_sound (@parse_s33 (SizedList Byte.byte) _ option _ _ _ _ _ _ n)
+    signed_leb.
+Proof.
+  unfold parse_s33.
+  eapply parser_sound_guardM with (P := signed_leb).
+  - apply parser_sound_assert_sized.
+    apply parser_sound_extract. exact parse_signed_sound.
+  - intros bs z v H E.
+    destruct (andb (Z.leb (-4294967296) z) (Z.leb z 4294967295));
+      [|discriminate].
+    inversion E; subst. exact H.
+Qed.
+
 Theorem parse_u8_prefix_sound n :
   parser_sound (@parse_u8_as_N (SizedList Byte.byte) _ option _ _ _ _ _ _ n)
     unsigned_leb.
@@ -245,6 +259,30 @@ Proof.
     inversion E; subst.
     rewrite Wasm_int.Int64.signed_repr; [exact H |].
     change (-9223372036854775808 <= z <= 9223372036854775807)%Z. lia.
+Qed.
+
+Theorem parse_heap_typeidx_prefix_sound n :
+  parser_sound (@parse_heap_typeidx (SizedList Byte.byte) _ option _ _ _ _ _ _ n)
+    (fun bs x => signed_leb bs (Z.of_N x)).
+Proof.
+  unfold parse_heap_typeidx.
+  eapply parser_sound_guardM with (P := signed_leb).
+  - apply parse_s33_prefix_sound.
+  - intros bs z x H E.
+    destruct (Z.leb 0 z) eqn:Nonnegative; [|discriminate].
+    apply Z.leb_le in Nonnegative.
+    inversion E; subst. rewrite Z2N.id; assumption.
+Qed.
+
+(** This theorem connects the independent signed encoding relation to the
+    decoder exported to OCaml, not to a separate replacement parser. *)
+Theorem run_heap_typeidx_leb_sound bs x :
+  run_parse_heap_typeidx bs = Some x -> signed_leb bs (Z.of_N x).
+Proof.
+  unfold run_parse_heap_typeidx.
+  apply (@run_parser_sound N (fun _ => parse_heap_typeidx)
+    (fun bytes idx => signed_leb bytes (Z.of_N idx))).
+  exact parse_heap_typeidx_prefix_sound.
 Qed.
 
 Definition unsigned_terminal bs n :=
@@ -451,6 +489,75 @@ Proof.
   apply (fix_invariant signed_option_step
     (fun k s => parser_complete (_signed k s) signed_leb)).
   exact signed_option_step_complete.
+Qed.
+
+Theorem parse_s33_prefix_complete n :
+  parser_complete (@parse_s33 (SizedList Byte.byte) _ option _ _ _ _ _ _ n)
+    (fun bs z => signed_leb bs z /\
+      (-4294967296 <= z <= 4294967295)%Z /\ length bs <= 5).
+Proof.
+  unfold parse_s33.
+  eapply parser_complete_guardM with
+    (P := fun bs z => signed_leb bs z /\ length bs <= 5).
+  - apply parser_complete_assert_sized.
+    + eapply parser_complete_weaken.
+      * apply parser_complete_extract. exact parse_signed_complete.
+      * intros bs z [P _]. exact P.
+    + intros bs z [_ L]. apply N.leb_le. lia.
+  - intros bs z [P [Range L]].
+    exists z. split; [auto |].
+    assert (Lower : Z.leb (-4294967296) z = true) by (apply Z.leb_le; lia).
+    assert (Upper : Z.leb z 4294967295 = true) by (apply Z.leb_le; lia).
+    now rewrite Lower, Upper.
+Qed.
+
+Theorem parse_heap_typeidx_prefix_complete n :
+  parser_complete
+    (@parse_heap_typeidx (SizedList Byte.byte) _ option _ _ _ _ _ _ n)
+    (fun bs x => signed_leb bs (Z.of_N x) /\
+      (x <= 4294967295)%N /\ length bs <= 5).
+Proof.
+  unfold parse_heap_typeidx.
+  eapply parser_complete_guardM with
+    (P := fun bs z => signed_leb bs z /\
+      (-4294967296 <= z <= 4294967295)%Z /\ length bs <= 5).
+  - apply parse_s33_prefix_complete.
+  - intros bs x [P [Range L]].
+    exists (Z.of_N x). split.
+    + apply N2Z.inj_le in Range.
+      pose proof (N2Z.is_nonneg x).
+      repeat split; auto; lia.
+    + assert (Nonnegative : Z.leb 0 (Z.of_N x) = true).
+      { apply Z.leb_le. apply N2Z.is_nonneg. }
+      now rewrite Nonnegative, N2Z.id.
+Qed.
+
+Theorem run_heap_typeidx_leb_complete bs x :
+  signed_leb bs (Z.of_N x) ->
+  (x <= 4294967295)%N ->
+  length bs <= 5 ->
+  run_parse_heap_typeidx bs = Some x.
+Proof.
+  intros Encoding Range Width.
+  unfold run_parse_heap_typeidx.
+  apply (@run_parser_complete N (fun _ => parse_heap_typeidx)
+    (fun bytes idx => signed_leb bytes (Z.of_N idx) /\
+      (idx <= 4294967295)%N /\ length bytes <= 5)).
+  - exact parse_heap_typeidx_prefix_complete.
+  - auto.
+Qed.
+
+Theorem run_heap_typeidx_leb_correct bs x :
+  run_parse_heap_typeidx bs = Some x <->
+  signed_leb bs (Z.of_N x) /\
+    (x <= 4294967295)%N /\ length bs <= 5.
+Proof.
+  split.
+  - intro R. split; [now apply run_heap_typeidx_leb_sound |].
+    apply binary_format_parser_properties.run_heap_typeidx_guards in R.
+    destruct R as [Range Width]. split; [exact Range | lia].
+  - intros [Encoding [Range Width]].
+    now apply run_heap_typeidx_leb_complete.
 Qed.
 
 Theorem parse_s32_prefix_complete n :

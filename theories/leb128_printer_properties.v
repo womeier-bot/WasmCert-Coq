@@ -173,3 +173,15 @@ Proof.
   - exact parse_signed_complete.
   - apply encode_signed_sound.
 Qed.
+
+Theorem heap_index_encoder_parser_roundtrip x :
+  (x <= 4294967295)%N ->
+  run_parse_heap_typeidx (encode_signed (Z.of_N x)) = Some x.
+Proof.
+  intro Range. apply run_heap_typeidx_leb_complete.
+  - apply encode_signed_sound.
+  - exact Range.
+  - apply (encode_signed_length_bound 4).
+    change (-17179869184 <= Z.of_N x < 17179869184)%Z.
+    apply N2Z.inj_le in Range. pose proof (N2Z.is_nonneg x). lia.
+Qed.

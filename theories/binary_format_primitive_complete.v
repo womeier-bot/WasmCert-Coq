@@ -12,7 +12,8 @@ From Wasm Require Import datatypes binary_format_parser
 Local Notation byte := Byte.byte.
 
 Definition tail_initial b := b = x12 \/ b = x13.
-Definition reference_initial b := b = xd0 \/ b = xd1 \/ b = xd2.
+Definition reference_initial b :=
+  b = xd0 \/ b = xd1 \/ b = xd2 \/ b = xd4 \/ b = xfb \/ b = xd5 \/ b = xd6.
 Definition parametric_initial b := b = x1a \/ b = x1b \/ b = x1c.
 Definition variable_initial b :=
   b = x20 \/ b = x21 \/ b = x22 \/ b = x23 \/ b = x24.
@@ -35,9 +36,9 @@ Lemma parse_reference_initial n :
     reference_initial.
 Proof.
   unfold parse_reference_instruction.
-  do 2 (apply parser_initial_set_alt; [shelve |]). Unshelve.
+  do 7 (apply parser_initial_set_alt; [shelve |]). Unshelve.
   all: eapply parser_initial_set_single; [numeric_initial |].
-  all: unfold reference_initial; auto.
+  all: unfold reference_initial; tauto.
 Qed.
 
 Lemma parse_parametric_initial n :
@@ -322,7 +323,7 @@ Proof.
       intros bs value E; now left. }
     assert (Head : forall bs value, ref_null_instruction_encoding bs value ->
       exists rest, bs = xd0 :: rest).
-    { intros bs value [t [Parts _]]; now exists (binary_format_printer.binary_of_reference_type t :: nil). }
+    { intros bs value [payload [t [Parts _]]]; now exists payload. }
     assert (Layer : parser_complete
       (parse_be_layer (Toks := SizedList byte) (M := option) ends branches)
       ref_null_instruction_encoding).
@@ -858,6 +859,77 @@ Proof.
   rewrite Value in E; exact E.
 Qed.
 
+Lemma parse_be_layer_nonnull_complete n
+    (ends : Box (Parser (SizedList byte) byte option (list basic_instruction)) n)
+    (branches : Box (Parser (SizedList byte) byte option
+      (list basic_instruction * list basic_instruction)) n) :
+  parser_complete
+    (parse_be_layer (Toks := SizedList byte) (M := option) ends branches)
+    (fun bytes value => bytes = xd4 :: nil /\ value = BI_ref_as_non_null).
+Proof.
+  pose proof (parse_ref_as_non_null_complete n) as Complete.
+  unfold parse_be_layer.
+  normal_layer_dispatch xd4 Complete (binary_format_type_properties.fixed_encoding_head
+    xd4 BI_ref_as_non_null).
+Qed.
+
+Lemma parse_be_layer_ref_branch_complete n
+    (ends : Box (Parser (SizedList byte) byte option (list basic_instruction)) n)
+    (branches : Box (Parser (SizedList byte) byte option
+      (list basic_instruction * list basic_instruction)) n) opcode make :
+  In (opcode, make) ((xd5, BI_br_on_null) :: (xd6, BI_br_on_non_null) :: nil) ->
+  parser_complete
+    (parse_be_layer (Toks := SizedList byte) (M := option) ends branches)
+    (indexed_instruction_encoding opcode make).
+Proof.
+  intro Member.
+  pose proof (parse_ref_branch_complete n opcode make Member) as Complete.
+  destruct Member as [Equal|[Equal|Impossible]]; try contradiction;
+    inversion Equal; subst opcode make; unfold parse_be_layer.
+  - normal_layer_dispatch xd5 Complete (indexed_instruction_head xd5 BI_br_on_null).
+  - normal_layer_dispatch xd6 Complete (indexed_instruction_head xd6 BI_br_on_non_null).
+Qed.
+
+Lemma parse_be_layer_call_ref_complete n
+    (ends : Box (Parser (SizedList byte) byte option (list basic_instruction)) n)
+    (branches : Box (Parser (SizedList byte) byte option
+      (list basic_instruction * list basic_instruction)) n) opcode make :
+  In (opcode, make) ((x14, BI_call_ref) :: (x15, BI_return_call_ref) :: nil) ->
+  parser_complete
+    (parse_be_layer (Toks := SizedList byte) (M := option) ends branches)
+    (indexed_instruction_encoding opcode make).
+Proof.
+  intros [Equal|[Equal|Impossible]]; try contradiction; inversion Equal; subst opcode make.
+  - pose proof (indexed_instruction_complete n x14 BI_call_ref) as Complete.
+    change (parser_complete (parse_call_ref (n := n))
+      (indexed_instruction_encoding x14 BI_call_ref)) in Complete.
+    unfold parse_be_layer.
+    normal_layer_dispatch x14 Complete (indexed_instruction_head x14 BI_call_ref).
+  - pose proof (indexed_instruction_complete n x15 BI_return_call_ref) as Complete.
+    change (parser_complete (parse_return_call_ref (n := n))
+      (indexed_instruction_encoding x15 BI_return_call_ref)) in Complete.
+    unfold parse_be_layer.
+    normal_layer_dispatch x15 Complete (indexed_instruction_head x15 BI_return_call_ref).
+Qed.
+
+Lemma parse_be_layer_i31_complete n
+    (ends : Box (Parser (SizedList byte) byte option (list basic_instruction)) n)
+    (branches : Box (Parser (SizedList byte) byte option
+      (list basic_instruction * list basic_instruction)) n) code be :
+  In (code, be) ((28%N, BI_ref_i31) ::
+    (29%N, BI_i31_get SX_S) :: (30%N, BI_i31_get SX_U) :: nil) ->
+  parser_complete
+    (parse_be_layer (Toks := SizedList byte) (M := option) ends branches)
+    (i31_instruction_encoding code be).
+Proof.
+  intro Opcode.
+  pose proof (parse_reference_i31_complete n code be Opcode) as Complete.
+  assert (Head : forall bytes value, i31_instruction_encoding code be bytes value ->
+    exists rest, bytes = xfb :: rest).
+  { intros bytes value [payload [Bytes _]]. now exists payload. }
+  unfold parse_be_layer. normal_layer_dispatch xfb Complete Head.
+Qed.
+
 Theorem parse_be_layer_control_complete n
     (ends : Box (Parser (SizedList byte) byte option (list basic_instruction)) n)
     (branches : Box (Parser (SizedList byte) byte option
@@ -869,7 +941,7 @@ Proof.
   intros m bound input prefix suffix be Bytes Encoding.
   destruct Encoding.
   - { unfold fixed_control_opcodes in H; cbn [In] in H.
-    destruct H as [E|[E|[E|[E|[E|[E|E]]]]]]; try contradiction;
+    destruct H as [E|[E|[E|[E|[E|[E|[E|E]]]]]]]; try contradiction;
       inversion E; subst opcode be.
     all: first
       [lazymatch type of E with (?tag, ?value) = _ =>
@@ -880,11 +952,14 @@ Proof.
          m bound input _ suffix _ Bytes);
        unfold parametric_instruction_encoding;
        intuition reflexivity
-      |apply (parse_be_layer_reference_complete n ends branches
-         m bound input _ suffix _ Bytes);
-       unfold reference_instruction_encoding; intuition reflexivity]. }
+       |apply (parse_be_layer_reference_complete n ends branches
+          m bound input _ suffix _ Bytes);
+        unfold reference_instruction_encoding; intuition reflexivity
+       |apply (parse_be_layer_nonnull_complete n ends branches
+          m bound input _ suffix _ Bytes); split; reflexivity]. }
   - { unfold single_index_opcodes in H; cbn [In] in H.
-      destruct H as [E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|E]]]]]]]]]]]]]];
+      destruct H as [E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|[E|
+        [E|[E|[E|[E|E]]]]]]]]]]]]]]]]]];
         try contradiction; inversion E; subst opcode make.
       all: first
         [lazymatch type of E with (?tag, ?build) = _ =>
@@ -915,8 +990,16 @@ Proof.
          apply BIM_grow; now apply index_encoding_binary_u32
         |apply (parse_be_layer_reference_complete n ends branches
            m bound input _ suffix _ Bytes);
-         right; right; exists bytes, x; split; [reflexivity |];
-         split; [exact H0 |reflexivity]]. }
+          right; right; exists bytes, x; split; [reflexivity |];
+          split; [exact H0 |reflexivity]
+       |lazymatch type of E with (?tag, ?build) = _ =>
+          eapply (parse_be_layer_call_ref_complete n ends branches tag build
+            ltac:(simpl; tauto) m bound input _ suffix _ Bytes);
+          exists bytes, x; split; [reflexivity|]; split; [exact H0|reflexivity] end
+       |lazymatch type of E with (?tag, ?build) = _ =>
+          eapply (parse_be_layer_ref_branch_complete n ends branches tag build
+            ltac:(simpl; tauto) m bound input _ suffix _ Bytes);
+          exists bytes, x; split; [reflexivity|]; split; [exact H0|reflexivity] end]. }
   - apply (parse_be_layer_call_indirect_complete n ends branches
       m bound input _ suffix _ Bytes).
     exists types, tables, y, x.
@@ -934,7 +1017,10 @@ Proof.
     split; [exact H0 |reflexivity].
   - apply (parse_be_layer_reference_complete n ends branches
       m bound input _ suffix _ Bytes).
-    left; exists t; split; reflexivity.
+    left; exists bytes, t. split; [reflexivity|]. auto.
+  - apply (parse_be_layer_i31_complete n ends branches opcode be H0
+      m bound input _ suffix _ Bytes).
+    exists bytes. auto.
   - apply (parse_be_layer_parametric_complete n ends branches
       m bound input _ suffix _ Bytes).
     right; right; exists bytes, ts.

@@ -28,7 +28,9 @@ lockfile="$results_dir/.lock"
 : > "$lockfile"
 trap 'rm -rf "$results_dir"' EXIT
 
-# Worker function: run one .wast file, print output, write "passed total" to a result file.
+# Worker function: write "passed total errors" to a result file.
+# A crash or missing/malformed summary must fail the aggregate run, even when
+# other files passed.  In particular, it must not disappear as "0 0".
 # Output is grouped per-file under flock so parallel jobs don't interleave their reports.
 run_one() {
   local wastfile="$1"
@@ -59,10 +61,10 @@ run_one() {
     failed=1
   else
     local result_line
-    if result_line=$(printf '%s' "$cleaned" | grep -m1 "Result: "); then
-      if [[ "$result_line" =~ Result:\ ([0-9]+)/([0-9]+)([[:space:]]|$) ]]; then
+    if result_line=$(printf '%s' "$cleaned" | grep "Result: "); then
+      if [[ "$result_line" != *$'\n'* && "$result_line" =~ Result:\ ([0-9]+)/([0-9]+)([[:space:]]|$) ]]; then
         local passed="${BASH_REMATCH[1]}" total="${BASH_REMATCH[2]}"
-        if (( 10#$passed <= 10#$total )); then
+        if (( 10#$total > 0 && 10#$passed <= 10#$total )); then
           echo "$passed $total ok" > "$results_dir/$base"
           summary="DONE: $base — $result_line"
         else
