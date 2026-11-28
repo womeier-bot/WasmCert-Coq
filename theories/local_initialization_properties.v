@@ -246,6 +246,49 @@ Qed.
 Section Administrative.
 Context `{hfc : host_function_class}.
 
+Lemma runtime_default_slot_available registry names t slot :
+  runtime_default_slot registry names t = Some slot ->
+  (match slot with Some _ => true | None => false end) =
+    (default_val t != None).
+Proof.
+  destruct t as [n|w|[nullable heap]|];
+    unfold runtime_default_slot, runtime_default_val;
+    simpl; try (move => [<-]; reflexivity); try discriminate.
+  destruct (gc_type_context.close_heap_type names 0 heap) eqn:Closed;
+    simpl; last discriminate.
+  destruct nullable; simpl; last by move => [<-].
+  destruct (gc_declaration_typing.lower_closed_null registry c) eqn:Lower;
+    simpl; last discriminate.
+  by move => [<-].
+Qed.
+
+Lemma runtime_default_slots_available registry names ts slots :
+  runtime_default_slots registry names ts = Some slots ->
+  initialized_slots slots = map (fun t => default_val t != None) ts.
+Proof.
+  unfold runtime_default_slots. setoid_rewrite <-those_those0.
+  move: slots; induction ts as [|t ts IH]; move => slots.
+  - by move => [<-].
+  - cbn [seq.map those0].
+    destruct (runtime_default_slot registry names t) eqn:Head; last discriminate.
+    destruct (those0 (seq.map (runtime_default_slot registry names) ts)) eqn:Tail.
+    2: discriminate.
+    cbn [option_map]. move => [<-]. simpl.
+  rewrite (runtime_default_slot_available Head).
+  f_equal. apply IH. reflexivity.
+Qed.
+
+Lemma initialized_slots_closed_call registry names args params locals defaults :
+  length args = length params ->
+  runtime_default_slots registry names locals = Some defaults ->
+  initialized_slots (seq.map Some args ++ defaults) =
+    initial_local_state params locals.
+Proof.
+  move => Length Defaults.
+  by rewrite initialized_slots_cat initialized_slots_some
+    (runtime_default_slots_available Defaults) Length.
+Qed.
+
 Lemma administrative_local_init_sequence_monotone_from es :
   TProp.Forall (fun e => forall I O J,
     check_administrative_local_init e I = Some O ->
@@ -320,6 +363,7 @@ Proof.
        | Some _ => Some J | None => None end = Some J).
     by rewrite Hbody.
   - injection Hcheck as <-. by exists J.
+  - injection Hcheck as <-. by exists J.
 Qed.
 
 Theorem administrative_local_init_sequence_monotone es I O J :
@@ -351,6 +395,7 @@ Proof.
   - fold check_administrative_local_init_sequence.
     destruct (check_administrative_local_init_sequence l (initialized_slots (f_locs f))) => //.
     move => [<-]. apply local_init_le_refl.
+  - move => [<-]. apply local_init_le_refl.
   - move => [<-]. apply local_init_le_refl.
 Qed.
 

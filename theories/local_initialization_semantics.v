@@ -165,6 +165,7 @@ Proof.
   - destruct (store_typing_func_lookup Hstore H) as [ft [<- [_ Hfunctype]]].
     simpl in Hfunctype.
     destruct (inst_typing s inst) as [C|] eqn:Hinst; last contradiction.
+    destruct Hfunctype as [Hfunctype Hdefaultable].
     unfold func_typing in Hfunctype; simpl in Hfunctype.
     destruct (lookup_function_type (tc_types C) x) as [[params results]|] eqn:Htype;
       last contradiction.
@@ -172,7 +173,9 @@ Proof.
     injection Heq as <- <-.
     have Hbody := (proj2 check_local_init_complete) _ _ _ Hinit.
     symmetry in H5.
-    rewrite (@initialized_slots_call vs ts1 ts H5) Hbody.
+    match goal with Hdefaults : runtime_default_slots _ _ ts = Some defaults |- _ =>
+      rewrite (initialized_slots_closed_call H5 Hdefaults) Hbody
+    end.
     injection Hcheck as <-.
     eexists; split; first reflexivity. apply local_init_le_refl.
   - injection Hcheck as <-.

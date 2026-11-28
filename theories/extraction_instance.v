@@ -10,6 +10,7 @@ From Wasm Require Import gc_numerics gc_binary gc_types.
 From Wasm Require Import binary_format_printer.
 From Wasm Require Import gc_type_context.
 From Wasm Require Import gc_declaration_typing.
+From Wasm Require Import closed_typing_properties gc_runtime_type_properties.
 
 (* see common.v *)
 Set SsrOldRewriteGoalsOrder.
@@ -48,7 +49,7 @@ Module Type Parametric_host.
 
   Axiom host_application_respect : forall hs s ts1 ts2 h vs hs' s' r,
       host_apply_pure hs s (Tf ts1 ts2) h vs = (hs', Some (s', r)) ->
-      result_types_agree s' ts2 r.
+       result_types_agree s' nil ts2 r.
 
 End Parametric_host.
 
@@ -72,6 +73,11 @@ Module Utility.
       Definition close_validated := close_and_validate_type_groups.
       Definition close_functions registry types :=
         close_and_validate_type_groups registry (function_type_groups types).
+      Definition close_reference := close_reference_type.
+      Definition close_table := close_table_type.
+      Definition close_global := close_global_type.
+      Definition close_import := close_import_desc.
+      Definition match_import := closed_import_subtyping.
       Definition composite_matches := closed_composite_matchesb.
       Definition close := close_type_groups.
       Definition expand := expand_defined_type.
@@ -216,6 +222,11 @@ Definition expand_function := expand_inst_function_type.
 Definition native_function_type := native_func_defined_type.
 Definition lookup_function_type := lookup_func_defined_type.
 Definition instance_context := inst_typing.
+Definition classify_reference := typeof_closed_ref.
+Definition classify_value := typeof_closed_value.
+Definition check_closed_value := closed_value_typing.
+Definition check_source_value := source_value_typing.
+Definition lower_null := lower_source_null.
 
 Definition empty_store_record : store_record := {|
     s_funcs := nil;
@@ -248,8 +259,8 @@ Definition invoke_extern (s: store_record) (ext: extern_value) (args: list value
   match ext with
   | EV_func fi =>
       match lookup_N s.(s_funcs) fi with
-      | Some (FC_func_native (Tf ts1 ts2) _ _) =>
-          if values_typing s args ts1 then
+       | Some (FC_func_native (Tf ts1 ts2) inst _) =>
+           if values_typing s inst.(inst_defined_types) args ts1 then
             Some (v_to_e_list args ++ [::AI_invoke fi])%list
           else None
       | _ => None
@@ -258,19 +269,27 @@ Definition invoke_extern (s: store_record) (ext: extern_value) (args: list value
   end.
 
 Lemma invoke_extern_typing s ext args es C :
+  store_typing s ->
   invoke_extern s ext args = Some es ->
-  exists results, e_typing s C es (Tf nil results).
+  exists results, e_typing s C es (Closed_ft nil results).
 Proof.
+  move => Store.
   unfold invoke_extern.
   destruct ext as [fi|a|a|a] => //.
   destruct (lookup_N (s_funcs s) fi) as [cl|] eqn:Hlookup => //.
   destruct cl as [[params results] inst code|ft hf] => //.
-  destruct (values_typing s args params) eqn:Hargs => //.
-  move => [<-]. exists results.
-  eapply et_composition' with (t2s := params).
-  - by apply et_values_typing.
-  - apply ety_invoke.
-    by unfold ext_func_typing; rewrite Hlookup.
+  destruct (values_typing s inst.(inst_defined_types) args params) eqn:Hargs => //.
+  move => [<-].
+  destruct (store_typing_function_expansion_agreement _ _ _ Store Hlookup)
+    as [id [[inputs outputs] [Identity [Signature Expanded]]]].
+  change (gc_type_context.close_function_type inst.(inst_defined_types) 0
+    (Tf params results) = Some (Closed_ft inputs outputs)) in Signature.
+  destruct (close_function_components _ _ _ _ _ Signature) as [Inputs Outputs].
+  exists (lift_closed_result_type outputs).
+  eapply et_composition' with (t2s := lift_closed_result_type inputs).
+  - apply et_values_typing. by eapply close_values_typing; eauto.
+  - apply ety_invoke with (tf := Closed_ft inputs outputs).
+    by eapply closed_function_view_canonical; eauto.
 Qed.
 
 Definition wasm_global_get (s: store_record) (ext: extern_value) : option value :=

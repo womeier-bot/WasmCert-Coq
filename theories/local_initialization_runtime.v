@@ -9,22 +9,22 @@ Unset Printing Implicit Defensive.
 Section Runtime.
 Context `{ho : host}.
 
-Lemma initialized_locals_lengths s slots ts I :
-  initialized_locals_typing s slots ts I ->
+Lemma initialized_locals_lengths s names slots ts I :
+  initialized_locals_typing s names slots ts I ->
   length slots = length ts /\ length I = length ts.
 Proof. move => H; induction H; simpl; intuition congruence. Qed.
 
-Lemma initialized_locals_available s slots ts I :
-  initialized_locals_typing s slots ts I ->
+Lemma initialized_locals_available s names slots ts I :
+  initialized_locals_typing s names slots ts I ->
   local_init_le I (initialized_slots slots).
 Proof.
   move => H; induction H => /=; constructor => //.
 Qed.
 
-Lemma initialized_locals_weaken s slots ts I J :
-  initialized_locals_typing s slots ts J ->
+Lemma initialized_locals_weaken s names slots ts I J :
+  initialized_locals_typing s names slots ts J ->
   local_init_le I J ->
-  initialized_locals_typing s slots ts I.
+  initialized_locals_typing s names slots ts I.
 Proof.
   move => Hlocals; move: I.
   induction Hlocals; move => bits Hle; inversion Hle; subst.
@@ -37,21 +37,21 @@ Proof.
     + constructor => //. by apply IHHlocals.
 Qed.
 
-Lemma initialized_locals_from_values s slots ts :
-  local_values_typing s slots ts ->
-  initialized_locals_typing s slots ts (initialized_slots slots).
+Lemma initialized_locals_from_values s names slots ts :
+  local_values_typing s names slots ts ->
+  initialized_locals_typing s names slots ts (initialized_slots slots).
 Proof.
   move: ts; induction slots as [|[v|] slots IH]; destruct ts => //=.
   - move => _. constructor.
   - move/andP => [Hv Hrest]. constructor => //. by apply IH.
-  - move/andP => [/eqP Hv Hrest]. constructor => //. by apply IH.
+  - move/andP => [Hv Hrest]. constructor => //. by apply IH.
 Qed.
 
-Lemma initialized_local_get s slots ts I x t :
-  initialized_locals_typing s slots ts I ->
+Lemma initialized_local_get s names slots ts I x t :
+  initialized_locals_typing s names slots ts I ->
   lookup_N I x = Some true ->
   lookup_N ts x = Some t ->
-  exists v, lookup_N slots x = Some (Some v) /\ value_typing s v t.
+  exists v, lookup_N slots x = Some (Some v) /\ value_typing s names v t.
 Proof.
   unfold lookup_N.
   move => Hlocals.
@@ -65,11 +65,11 @@ Proof.
     by eapply IHHlocals.
 Qed.
 
-Lemma initialized_local_set_nat s slots ts I n t v :
-  initialized_locals_typing s slots ts I ->
+Lemma initialized_local_set_nat s names slots ts I n t v :
+  initialized_locals_typing s names slots ts I ->
   List.nth_error ts n = Some t ->
-  value_typing s v t ->
-  initialized_locals_typing s
+  value_typing s names v t ->
+  initialized_locals_typing s names
     (set_nth (Some v) slots n (Some v)) ts (set_nth false I n true).
 Proof.
   move => Hlocals.
@@ -83,52 +83,54 @@ Proof.
     + constructor => //. by eapply IHHlocals; eauto.
 Qed.
 
-Lemma initialized_locals_cat s xs ys ts us I J :
-  initialized_locals_typing s xs ts I ->
-  initialized_locals_typing s ys us J ->
-  initialized_locals_typing s (xs ++ ys) (ts ++ us) (I ++ J).
+Lemma initialized_locals_cat s names xs ys ts us I J :
+  initialized_locals_typing s names xs ts I ->
+  initialized_locals_typing s names ys us J ->
+  initialized_locals_typing s names (xs ++ ys) (ts ++ us) (I ++ J).
 Proof.
   move => Hxs Hys. induction Hxs => /=; first exact Hys.
   - by constructor.
   - by constructor.
 Qed.
 
-Lemma initialized_parameter_slots s vs ts :
-  values_typing s vs ts ->
-  initialized_locals_typing s (map Some vs) ts (List.repeat true (length ts)).
+Lemma initialized_parameter_slots s names vs ts :
+  values_typing s names vs ts ->
+  initialized_locals_typing s names (map Some vs) ts (List.repeat true (length ts)).
 Proof.
   move: ts; induction vs; destruct ts => //=.
   - move => _. constructor.
   - move/andP => [Hv Hvs]. constructor => //. by apply IHvs.
 Qed.
 
-Lemma initialized_default_slots s ts :
-  initialized_locals_typing s (map default_val ts) ts
+Lemma initialized_default_slots s names ts defaults :
+  runtime_default_slots s.(s_types) names ts = Some defaults ->
+  initialized_locals_typing s names defaults ts
     (map (fun t => default_val t != None) ts).
 Proof.
-  induction ts as [|t ts IH] => /=; first constructor.
-  destruct (default_val t) eqn:E => /=.
-  - constructor => //. by eapply default_value_typing; eauto.
-  - constructor => //.
+  move => Defaults.
+  rewrite -(runtime_default_slots_available Defaults).
+  apply initialized_locals_from_values.
+  by eapply default_local_values_typing; eauto.
 Qed.
 
 (* This is the exact allocation used by r_invoke_native and the executable
    context interpreter. No defaultability hypothesis or null sentinel is used. *)
-Theorem initialized_call_slots s args params locals :
-  values_typing s args params ->
-  initialized_locals_typing s
-    (map Some args ++ map default_val locals)
+Theorem initialized_call_slots s names args params locals defaults :
+  values_typing s names args params ->
+  runtime_default_slots s.(s_types) names locals = Some defaults ->
+  initialized_locals_typing s names
+    (map Some args ++ defaults)
     (params ++ locals) (initial_local_state params locals).
 Proof.
-  move => Hargs. apply initialized_locals_cat.
+  move => Hargs Defaults. apply initialized_locals_cat.
   - by apply initialized_parameter_slots.
-  - apply initialized_default_slots.
+  - by apply initialized_default_slots.
 Qed.
 
-Lemma initialized_locals_extension s s' slots ts I :
+Lemma initialized_locals_extension s s' names slots ts I :
   store_extension s s' ->
-  initialized_locals_typing s slots ts I ->
-  initialized_locals_typing s' slots ts I.
+  initialized_locals_typing s names slots ts I ->
+  initialized_locals_typing s' names slots ts I.
 Proof.
   move => Hext Hlocals; induction Hlocals; constructor => //.
   by eapply value_typing_extension; eauto.
@@ -138,7 +140,7 @@ Lemma initialized_local_read_step s f C I O x t hs :
   frame_typing_init s f C I ->
   local_init_instruction I (BI_local_get x) O ->
   lookup_N C.(tc_locals) x = Some t ->
-  exists v, value_typing s v t /\
+  exists v, source_value_typing s f.(f_inst) v t /\
     reduce hs s f [::AI_basic (BI_local_get x)] hs s f [::v_to_e v].
 Proof.
   unfold frame_typing_init.
@@ -159,7 +161,7 @@ Lemma initialized_local_write_step s f C I O x t v hs :
   frame_typing_init s f C I ->
   local_init_instruction I (BI_local_set x) O ->
   lookup_N C.(tc_locals) x = Some t ->
-  value_typing s v t ->
+  source_value_typing s f.(f_inst) v t ->
   exists f',
     reduce hs s f [::v_to_e v; AI_basic (BI_local_set x)] hs s f' nil /\
     frame_typing_init s f' C O.

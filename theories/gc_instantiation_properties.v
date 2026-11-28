@@ -25,15 +25,16 @@ Proof.
   now apply close_and_validate_type_groups_sound in Closed.
 Qed.
 
-Theorem alloc_module_closed_types s m imports globals elements tables s' inst :
-  alloc_module s m imports globals elements tables (s', inst) ->
+Theorem alloc_module_closed_types s m imports globals elements initial_tables s' inst :
+  alloc_module s m imports globals elements initial_tables (s', inst) ->
   close_and_validate_type_groups s.(s_types) (module_type_groups m) =
     Some (s'.(s_types), inst.(inst_defined_types)).
 Proof.
   unfold alloc_module. simpl.
-  intros [registry [ids [Closed [Identity [Names Rest]]]]].
+  intros [registry [ids [source [tables [global_types [element_types
+    [Closed [Identity [Names [Source [Context [Tables [Globals [Elements Rest]]]]]]]]]]]]]].
   destruct (alloc_funcs _ _ _) as [s1 fs].
-  destruct (alloc_tabs_with_init _ _) as [s2 ts].
+  destruct (alloc_tabs _ _) as [s2 ts].
   destruct (alloc_mems _ _) as [s3 ms].
   destruct (alloc_globs _ _ _) as [s4 gs].
   destruct (alloc_elems _ _ _) as [s5 es].
@@ -48,8 +49,8 @@ Theorem instantiate_canonical_types s m imports s' f expressions :
   (exists suffix, s'.(s_types) = s.(s_types) ++ suffix).
 Proof.
   unfold instantiate.
-  intros [impts [actual [expts [hs [inst [globals [elements [tables
-    [Typed [Imports [Matches [Allocated [Tables [Globals [Elements [Frame Expr]]]]]]]]]]]]]]]].
+  intros [impts [actual [expts [hs [inst [globals [elements [tables [expected
+    [Typed [Imports [ClosedImports [Matches [Allocated [Tables [Globals [Elements [Frame Expr]]]]]]]]]]]]]]]]]].
   subst f.
   apply alloc_module_closed_types in Allocated.
   apply close_and_validate_type_groups_sound in Allocated.

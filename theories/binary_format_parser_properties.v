@@ -245,7 +245,7 @@ Section IntegerGuards.
   Lemma parse_source_heap_type_cases s :
     runParser (@parse_source_heap_type Toks _ option _ _ _ _ _ _ n)
       bound input = Some s ->
-    (exists h, Success.value s = gc_types.shared_heap_of_abstract h) \/
+    (forall x, Success.value s <> HT_type x) \/
     (exists x, Success.value s = HT_type x /\
       (x <= 4294967295)%N /\
       (N.of_nat (m - Success.size s) <= 5)%N).
@@ -254,19 +254,26 @@ Section IntegerGuards.
     rewrite run_alt_option.
     intro Parsed.
     change
-      (match option_map (Success.map gc_types.shared_heap_of_abstract)
+      (match
         (runParser
-          (@parse_gc_abstract_heap_type Toks _ option _ _ _ _ _ _ n) bound input)
+          (@parse_source_abstract_heap_type Toks _ option _ _ _ _ _ _ n) bound input)
        with
        | Some result => Some result
        | None => option_map (Success.map HT_type)
            (runParser (@parse_heap_typeidx Toks _ option _ _ _ _ _ _ n) bound input)
        end = Some s) in Parsed.
     destruct (runParser
-      (@parse_gc_abstract_heap_type Toks _ option _ _ _ _ _ _ n) bound input)
+      (@parse_source_abstract_heap_type Toks _ option _ _ _ _ _ _ n) bound input)
       as [abstract|] eqn:Abstract; cbn [option_map] in Parsed.
     - inversion Parsed; subst.
-      left. exists (Success.value abstract). reflexivity.
+      left. intro x.
+      unfold parse_source_abstract_heap_type in Abstract.
+      apply guardM_option_success in Abstract.
+      destruct Abstract as [raw [_ [Decoded _]]].
+      unfold decode_source_abstract_heap in Decoded.
+      destruct (gc_binary.decode_abstract_heap (Success.value raw)) as [h|].
+      + inversion Decoded; subst. destruct h; discriminate.
+      + destruct (Success.value raw); inversion Decoded; discriminate.
     - destruct (runParser
         (@parse_heap_typeidx Toks _ option _ _ _ _ _ _ n) bound input)
         as [index|] eqn:Index; cbn [option_map] in Parsed; [|discriminate].
@@ -284,8 +291,8 @@ Section IntegerGuards.
   Proof.
     intros Parsed Value.
     apply parse_source_heap_type_cases in Parsed.
-    destruct Parsed as [[h Abstract] | [index [Index Guards]]].
-    - rewrite Value in Abstract. destruct h; discriminate.
+    destruct Parsed as [Abstract | [index [Index Guards]]].
+    - exfalso. exact (Abstract x Value).
     - rewrite Value in Index. inversion Index; subst. exact Guards.
   Qed.
 End IntegerGuards.
