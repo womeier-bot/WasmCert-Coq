@@ -26,12 +26,12 @@ Section Host.
 Context `{ho: host}.
 
 (* Replacing the imported types by subtypes preserves the typing of a program *)
-Lemma bet_import_subtyping: forall ts fts tts mts gts ets dts locs labs ret refs names imps1 imps2 bes tf,
+Lemma bet_import_subtyping: forall ts fts tts mts gts ets dts locs labs ret refs names indices imps1 imps2 bes tf,
     List.Forall2 import_subtyping imps2 imps1 ->
-    be_typing (Build_t_context ts (ext_t_funcs imps1 ++ fts) (ext_t_tables imps1 ++ tts) (ext_t_mems imps1 ++ mts) (ext_t_globals imps1 ++ gts) ets dts locs labs ret refs names) bes tf ->
-    be_typing (Build_t_context ts (ext_t_funcs imps2 ++ fts) (ext_t_tables imps2 ++ tts) (ext_t_mems imps2 ++ mts) (ext_t_globals imps2 ++ gts) ets dts locs labs ret refs names) bes tf.
+    be_typing (Build_t_context ts (ext_t_funcs imps1 ++ fts) (ext_t_tables imps1 ++ tts) (ext_t_mems imps1 ++ mts) (ext_t_globals imps1 ++ gts) ets dts locs labs ret refs names indices) bes tf ->
+    be_typing (Build_t_context ts (ext_t_funcs imps2 ++ fts) (ext_t_tables imps2 ++ tts) (ext_t_mems imps2 ++ mts) (ext_t_globals imps2 ++ gts) ets dts locs labs ret refs names indices) bes tf.
 Proof.
-  move => ts fts tts mts gts ets dts locs labs ret refs names imps1 imps2 bes tf Hall2 Hbet.
+  move => ts fts tts mts gts ets dts locs labs ret refs names indices imps1 imps2 bes tf Hall2 Hbet.
   eapply context_agree_be_typing; eauto.
   unfold context_agree => /=.
   repeat rewrite eq_refl => /=.
@@ -433,6 +433,31 @@ Proof.
       destruct code, signature. destruct Typed as [Function _].
        rewrite InstTypes. exact Function.
     - by rewrite FunctionWorld. }
+  have ImportedFunctionIndexViews := imported_function_index_views
+    Hstoreext Himptype Hsubtype Hclosedimports.
+  have NewFunctionIndexViews : all2 (instance_function_index_view s' typeids)
+      (iota_N (length (s_funcs s)) (length mod_funcs)) (map modfunc_type mod_funcs).
+  { rewrite -(List.length_map (fun code => gen_func_instance code inst) mod_funcs).
+    apply appended_instance_views. apply Forall2_spec; first by rewrite !List.length_map.
+    move => n native index Native Index address Lookup.
+    rewrite nth_error_map' in Native.
+    destruct (List.nth_error mod_funcs n) as [code|] eqn:Code; last discriminate.
+    injection Native as <-.
+    rewrite nth_error_map' Code in Index. injection Index as <-.
+    destruct (Forall2_lookup Hmfunctype Code) as [signature [_ Typed]].
+    rewrite -Htypeids.
+    eapply allocated_native_function_index_view with (signature := signature).
+    - by rewrite Htypeids InstTypes.
+    - unfold module_func_typing in Typed. destruct code, signature.
+      rewrite InstTypes. exact (proj1 Typed).
+    - by rewrite FunctionWorld. }
+  have FunctionIndexViews : all2 (instance_function_index_view s' typeids)
+      inst.(inst_funcs)
+      (module_function_type_indices (Build_module mod_types mod_funcs mod_tables mod_mems
+        mod_globals mod_elems mod_datas mod_start mod_imports mod_exports)).
+  { rewrite FunctionAddresses /module_function_type_indices /=.
+    rewrite all2_cat; first by rewrite ImportedFunctionIndexViews NewFunctionIndexViews.
+    by apply all2_size in ImportedFunctionIndexViews. }
   have NewTableViews : all2 (instance_table_view s' typeids)
       (iota_N (length (s_tables s)) (length closed_tables)) tts.
   { have Length : length (map (fun '(t, ref) => gen_table_instance t ref)
@@ -626,7 +651,9 @@ Proof.
   remember (Build_t_context (List.concat mod_types)
     (ext_t_funcs t_imps_mod ++ fts) (ext_t_tables t_imps_mod ++ tts)
     (closed_ext_t_mems t_imps ++ mts) (ext_t_globals t_imps_mod ++ gts)
-    rts dts nil nil None (iota_N 0 (length inst.(inst_funcs))) typeids : t_context) as C.
+    rts dts nil nil None (iota_N 0 (length inst.(inst_funcs))) typeids
+      (module_function_type_indices (Build_module mod_types mod_funcs mod_tables mod_mems
+        mod_globals mod_elems mod_datas mod_start mod_imports mod_exports)) : t_context) as C.
 
   assert (inst_typing s' f.(f_inst) = Some C) as HIT.
 (* Pre-bridge source derivation; closed allocation derivation follows.
@@ -938,14 +965,15 @@ Proof.
 *)
   { unfold inst_typing.
     rewrite Heqf /= Hinstcontext -SourceShape Htypeids InstTypes.
-    cbn [tc_funcs tc_tables tc_globals tc_elems].
+    cbn [tc_funcs tc_tables tc_globals tc_elems tc_func_type_indices].
     rewrite -TableTypes -Hgts -ElementTypes.
     have SourcesValid : all source_subtype_valid (List.concat mod_types) = true.
     { apply/allP. move => entry Member. apply source_subtype_valid_true. }
     have Identities : gc_declaration_typing.source_type_identitiesb
         (s_types s') typeids (List.concat mod_types) typeids.
     { by rewrite RegistryWorld. }
-    rewrite SourcesValid Identities FunctionViews TableViews GlobalViews ElementViews /=.
+    rewrite SourcesValid Identities FunctionViews TableViews GlobalViews ElementViews
+      FunctionIndexViews /=.
     rewrite MemViews DataViews. subst C. reflexivity.
   }
   have InstanceTyped := HIT.

@@ -16,10 +16,10 @@ Definition unregistered_store : store_record :=
   Build_store_record [unregistered_function] [] [] [] [] [] [].
 
 Definition initializer_source : t_context :=
-  Build_t_context [] [Tf [] []] [] [] [] [] [] [] [] None [N0] [].
+  Build_t_context [] [Tf [] []] [] [] [] [] [] [] [] None [N0] [] [].
 
 Definition initializer_closed : closed_t_context :=
-  Build_t_context [] [Closed_ft [] []] [] [] [] [] [] [] [] None [N0] [].
+  Build_t_context [] [Closed_ft [] []] [] [] [] [] [] [] [] None [N0] [] [].
 
 Definition unregistered_instance : moduleinst :=
   Build_moduleinst [] [N0] [] [] [] [] [] [] [] initializer_source.

@@ -964,6 +964,14 @@ as validation of an instruction sequence proceeds.
 
 Definition ok: Set := unit.
 
+Definition imported_function_type_indices (imports : list module_import) : list typeidx :=
+  List.flat_map (fun import =>
+    match import.(imp_desc) with MID_func index => List.cons index nil | _ => nil end)
+    imports.
+
+Definition module_function_type_indices (m : module) : list typeidx :=
+  imported_function_type_indices m.(mod_imports) ++ List.map modfunc_type m.(mod_funcs).
+
 Record t_context_gen (V R F O : Set) : Set := Build_t_context {
   tc_types : type_context;
   tc_funcs : list F;
@@ -979,9 +987,11 @@ Record t_context_gen (V R F O : Set) : Set := Build_t_context {
   (* Empty during source validation; populated from the executing instance
      for administrative/value typing. Not an alternative identity registry. *)
   tc_defined_types : list defined_type;
+  (* Declared module-local type indices, never runtime identities. *)
+  tc_func_type_indices : list typeidx;
 }.
 
-Arguments Build_t_context {V R F O} _ _ _ _ _ _ _ _ _ _ _ _.
+Arguments Build_t_context {V R F O} _ _ _ _ _ _ _ _ _ _ _ _ _.
 Arguments tc_types {V R F O} _.
 Arguments tc_funcs {V R F O} _.
 Arguments tc_tables {V R F O} _.
@@ -994,6 +1004,7 @@ Arguments tc_labels {V R F O} _.
 Arguments tc_return {V R F O} _.
 Arguments tc_refs {V R F O} _.
 Arguments tc_defined_types {V R F O} _.
+Arguments tc_func_type_indices {V R F O} _.
 
 Definition t_context := t_context_gen value_type reference_type function_type value_type.
 Definition closed_t_context :=
@@ -1156,7 +1167,7 @@ Record moduleinst : Type := (* inst *) {
 
 Definition empty_moduleinst :=
   Build_moduleinst nil nil nil nil nil nil nil nil nil
-    (Build_t_context nil nil nil nil nil nil nil nil nil None nil nil).
+    (Build_t_context nil nil nil nil nil nil nil nil nil None nil nil nil).
 
 
 (** We assume a family of host functions. **)

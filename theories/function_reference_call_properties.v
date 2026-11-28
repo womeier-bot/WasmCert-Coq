@@ -3,8 +3,9 @@
 From Wasm Require Import typing properties closed_typing_properties
   closed_context_properties gc_runtime_type_properties
   gc_function_subtyping_properties closed_operand_properties
-  gc_declaration_typing gc_types gc_type_context gc_type_context_properties opsem.
-From mathcomp Require Import ssreflect ssrbool.
+  gc_declaration_typing gc_declaration_typing_properties gc_types
+  gc_type_context gc_type_context_properties opsem.
+From mathcomp Require Import ssreflect ssrbool seq.
 From Stdlib Require Import List NArith Lia.
 Import ListNotations.
 
@@ -125,6 +126,59 @@ Unset Printing Implicit Defensive.
 
 Section Host.
 Context `{ho : host}.
+
+Lemma inst_typing_function_indices s inst C :
+  inst_typing s inst = Some C ->
+  tc_func_type_indices C = tc_func_type_indices inst.(inst_context) /\
+  all2 (instance_function_index_view s inst.(inst_defined_types))
+    inst.(inst_funcs) C.(tc_func_type_indices).
+Proof.
+  unfold inst_typing. move => Typed. remove_bools_options.
+  by split.
+Qed.
+
+Theorem reference_function_declared_principal s inst C function_index type_index address :
+  store_typing s ->
+  inst_typing s inst = Some C ->
+  lookup_N inst.(inst_funcs) function_index = Some address ->
+  lookup_N C.(tc_func_type_indices) function_index = Some type_index ->
+  exists id,
+    resolve_inst_type inst type_index = Some id /\
+    closed_value_typing s (VAL_ref (VAL_ref_func address))
+      (CV_ref false (CH_defined (CT_def id))).
+Proof.
+  move => Store Instance Address TypeIndex.
+  destruct (inst_typing_function_indices Instance) as [_ Indices].
+  eapply all2_projection in Indices; [|exact Address|exact TypeIndex].
+  unfold instance_function_index_view in Indices.
+  destruct (lookup_func_defined_type s address) as [actual|] eqn:Actual;
+    last discriminate.
+  destruct (lookup_N (inst_defined_types inst) type_index) as [expected|] eqn:Expected;
+    last discriminate.
+  exists expected. split; first exact Expected.
+  have Identities := inst_typing_identities Instance.
+  apply source_type_identitiesb_correct in Identities.
+  destruct (Forall2_nth_impl' Identities Expected)
+    as [declaration [_ [closed [_ ExpandedExpected]]]].
+  have ValidExpected : defined_type_validb (s_types s) expected = true.
+  { unfold expand_defined_type in ExpandedExpected.
+    unfold defined_type_validb.
+    destruct (lookup_defined_type (s_types s) expected); [reflexivity|discriminate]. }
+  have ActualLookup := Actual.
+  unfold lookup_func_defined_type in ActualLookup.
+  destruct (lookup_N (s_funcs s) address) as [fi|] eqn:Function; last discriminate.
+  destruct (store_typing_function_expansion_agreement _ _ _ Store Function)
+    as [actual_id [signature [Identity [_ ExpandedActual]]]].
+  rewrite Actual in Identity. injection Identity as <-.
+  have ValidActual : defined_type_validb (s_types s) actual = true.
+  { unfold expand_function_type, expand_defined_type in ExpandedActual.
+    unfold defined_type_validb.
+    destruct (lookup_defined_type (s_types s) actual); [reflexivity|discriminate]. }
+  unfold closed_value_typing, typeof_closed_value, typeof_closed_ref.
+  rewrite Actual /= ValidActual.
+  rewrite ValidExpected /=.
+  exact Indices.
+Qed.
 
 Lemma reference_call_expected_operand inst index id nullable :
   resolve_inst_type inst index = Some id ->
