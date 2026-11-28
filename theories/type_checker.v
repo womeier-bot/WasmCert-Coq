@@ -119,6 +119,31 @@ Definition type_update_i31_get (ct : checker_type) : option checker_type :=
       else None
   end.
 
+Definition cast_input_type types target (actual : value_type) : option value_type :=
+  match source_heap_top types target.(ref_heap) with
+  | None => None
+  | Some top =>
+      match actual with
+      | T_bot => Some (T_ref target)
+      | T_ref input =>
+          match source_heap_top types input.(ref_heap) with
+          | Some input_top => if heap_type_eq_dec top input_top then Some actual else None
+          | None => None
+          end
+      | _ => None
+      end
+  end.
+
+Definition type_update_cast types target output (ct : checker_type) : option checker_type :=
+  match cast_input_type types target (head T_bot ct.(CT_type)) with
+  | Some _ =>
+      match ct.(CT_type) with
+      | nil => if ct.(CT_unr) then Some <<[::output], true>> else None
+      | _ :: rest => Some <<output :: rest, ct.(CT_unr)>>
+      end
+  | None => None
+  end.
+
 Definition type_update_drop (ct : checker_type) : option checker_type :=
   match ct.(CT_type) with
   | nil =>
@@ -191,6 +216,10 @@ Fixpoint check_single (C : t_context) (ct : option checker_type) (be : basic_ins
       | BI_ref_i31 =>
           type_update ts [::T_num T_i32] [::T_ref (Ref_type false HT_i31)]
       | BI_i31_get _ => type_update_i31_get ts
+      | BI_ref_test target =>
+          type_update_cast C.(tc_types) target (T_num T_i32) ts
+      | BI_ref_cast target =>
+          type_update_cast C.(tc_types) target (T_ref target) ts
       | BI_ref_as_non_null => type_update_ref_as_non_null ts
       (* Parsing and dispatch are available, but accepting these instructions
          requires closed indexed function reference typing. Never substitute
@@ -574,6 +603,16 @@ Definition context_reverse (C: t_context): t_context :=
     tc_refs := C.(tc_refs);
     tc_defined_types := C.(tc_defined_types);
   |}.
+
+Lemma source_heap_top_reverse types heap :
+  source_heap_top (map rev_source_subtype types) heap = source_heap_top types heap.
+Proof.
+  destruct heap; simpl; try reflexivity.
+  rewrite List.nth_error_map.
+  destruct (List.nth_error types (N.to_nat t)) as [[final supers composite]|];
+    simpl; try reflexivity.
+  by destruct composite.
+Qed.
 
 Definition b_e_type_checker (C : t_context) (es : list basic_instruction) (tf : function_type) : bool :=
   let: (Tf tn tm) := tf in

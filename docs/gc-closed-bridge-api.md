@@ -173,6 +173,39 @@ whole-module codec-correctness theorem.
 
 ## Consumer migration and remaining scope
 
+### Main reference tests and casts
+
+`BI_ref_test : reference_type -> basic_instruction` and
+`BI_ref_cast : reference_type -> basic_instruction` are main instructions,
+not a standalone API. Binary subopcodes `0xfb 20/21` and `0xfb 22/23` encode
+the non-null/nullable target variants with an s33 heap-type immediate.
+The main checker uses `source_heap_top` to classify indexed declarations by
+composite kind and accepts reference operands in the target's hierarchy,
+including bottom/unreachable stacks. Reflection is proved in both directions.
+
+The main interpreter closes the target under the executing instance's names
+and uses canonical runtime matching. `ref.cast` succeeds with the refined
+reference or traps; `ref.test` produces i32 zero/one. Before dynamic matching,
+`typing.v:cast_reference` normalizes null annotations to **their own**
+hierarchy's bottom (`none`, `nofunc`, `noextern`, `noexn`). A producer's broad
+null annotation is not its dynamic object type; it must not cause a nullable
+cast to a narrower type in the same hierarchy to fail. Non-null function
+references retain actual canonical identity, not just expanded signatures.
+Neither instruction is accepted as a constant expression.
+
+`gc_cast_properties.v:reference_cast_checker_correct` proves equivalence with
+declarative canonical closed matching. It also proves null normalization
+idempotence/hierarchy preservation, abstract instruction binary round trips,
+indexed boundary round trips and malformed-input rejection. Main preservation,
+progress, actual extracted-entry safety and instantiation proofs include these
+instructions. `tests/gc_cast_binary.py` runs the same binary-only assertions on
+production and the pinned Core 3.0 reference, including cross-instance group
+identity and identical-group canonicalization.
+
+This slice does not supply struct/array runtime instances, aggregate allocation,
+packed-field access, aggregate mutation/bulk operations, branch casts, external
+conversions or GC constant constructors.
+
 - **Typed references / tail calls:** close the expected signature in the
   consumer's names, use actual canonical IDs/expansion and
   `defined_function_matches_variance`/`closed_function_operand_inversion`, then

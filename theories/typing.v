@@ -120,6 +120,24 @@ Definition source_value_typing (s : store_record) (inst : moduleinst)
     (v : value) (expected : value_type) : bool :=
   value_typing s inst.(inst_defined_types) v expected.
 
+(* Runtime null annotations are not dynamic object types. A null inhabits the
+   bottom of its hierarchy regardless of the producer's source annotation.
+   Tests and casts normalize that annotation, without erasing the distinction
+   between internal, function, external and exception nulls. *)
+Definition cast_reference (ref : value_ref) : value_ref :=
+  match ref with
+  | VAL_ref_null heap =>
+      VAL_ref_null
+        (match heap with
+         | HT_any | HT_eq | HT_i31 | HT_struct | HT_array | HT_none => HT_none
+         | HT_func | HT_nofunc => HT_nofunc
+         | HT_extern | HT_noextern => HT_noextern
+         | HT_exn | HT_noexn => HT_noexn
+         | HT_type i => HT_type i
+         end)
+  | _ => ref
+  end.
+
 (** Indexed nulls are lowered in the producing instance. Bottom heaps retain
     their hierarchy (nofunc versus none); no producer-local index escapes. *)
 Definition lower_source_null (s : store_record) (inst : moduleinst)
@@ -470,6 +488,16 @@ Inductive be_typing : t_context -> seq basic_instruction -> instr_type -> Prop :
 | bet_i31_get : forall C signed nullable,
   be_typing C [::BI_i31_get signed]
     (Tf [::T_ref (Ref_type nullable HT_i31)] [::T_num T_i32])
+| bet_ref_test : forall C tested input top,
+  source_heap_top C.(tc_types) tested.(ref_heap) = Some top ->
+  source_heap_top C.(tc_types) input.(ref_heap) = Some top ->
+  be_typing C [::BI_ref_test tested]
+    (Tf [::T_ref input] [::T_num T_i32])
+| bet_ref_cast : forall C tested input top,
+  source_heap_top C.(tc_types) tested.(ref_heap) = Some top ->
+  source_heap_top C.(tc_types) input.(ref_heap) = Some top ->
+  be_typing C [::BI_ref_cast tested]
+    (Tf [::T_ref input] [::T_ref tested])
 .
 
 Definition expr_typing (C: t_context) (bes: list basic_instruction) (ts: result_type) : Prop :=

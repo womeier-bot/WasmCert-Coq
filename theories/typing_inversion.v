@@ -89,6 +89,14 @@ Definition be_principal_typing (C: t_context) (be: basic_instruction) (tf: instr
   | BI_i31_get _ =>
       exists nullable, tf =
         (Tf [::T_ref (Ref_type nullable HT_i31)] [::T_num T_i32])
+  | BI_ref_test target =>
+      exists input top, tf = Tf [::T_ref input] [::T_num T_i32] /\
+        source_heap_top C.(tc_types) target.(ref_heap) = Some top /\
+        source_heap_top C.(tc_types) input.(ref_heap) = Some top
+  | BI_ref_cast target =>
+      exists input top, tf = Tf [::T_ref input] [::T_ref target] /\
+        source_heap_top C.(tc_types) target.(ref_heap) = Some top /\
+        source_heap_top C.(tc_types) input.(ref_heap) = Some top
   | BI_ref_as_non_null =>
       exists t, tf = (Tf [::t] [::t]) /\ is_ref_t t
   | BI_call_ref _ | BI_return_call_ref _ => False

@@ -3010,6 +3010,23 @@ Proof.
     + exact (proj1 HST2).
     + rewrite Prefix. by apply closed_results_subtyping_prefix.
     + by rewrite length_is_size.
+  - (* Successful canonical reference cast. *)
+    fold_closed_subtyping.
+    have Names := close_context_names _ _ HSourceContext.
+    have BaseNames := close_context_names _ _ Hclose1.
+    simpl in Names.
+    have Accepted : closed_operand_typing s (VAL_ref (cast_reference ref))
+        (interpret_operand_type (tc_defined_types SourceContext) (T_ref target)).
+    { rewrite interpret_operand_acceptance -Names BaseNames
+        (inst_typing_defined_types HIT1).
+      exact H. }
+    remember (interpret_operand_type (tc_defined_types SourceContext)
+      (T_ref target)) as operand eqn:Operand.
+    destruct operand as [concrete|]; last discriminate.
+    eapply ety_subtyping; last exact Hprincipal.
+    change (e_typing s (upd_local_label_return base' tlocs lab ret)
+      [::v_to_e (VAL_ref (cast_reference ref))] (Closed_ft nil [::CO_value concrete])).
+    by apply et_value_typing.
 Qed.
 
 Theorem t_preservation: forall s f es s' f' es' ts hs hs',

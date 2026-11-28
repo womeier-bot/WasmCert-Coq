@@ -671,6 +671,8 @@ Proof.
     destruct ct as [[|t c_ts] unr]; destruct unr; simplify_tc_goal.
   - unfold type_update_i31_get in Htc.
     destruct ct as [[|t c_ts] unr]; destruct unr; simplify_tc_goal.
+  all: unfold type_update_cast in Htc;
+    destruct ct as [[|t c_ts] unr]; destruct unr; simplify_tc_goal.
 Qed.
   
 Lemma check_single_None: forall C e,
@@ -705,6 +707,7 @@ Proof.
       by apply type_update_extend with (l2 := ts2) in Htc.
   - by unfold type_update_ref_as_non_null in *; destruct ts; simplify_tc_goal.
   - by unfold type_update_i31_get in *; destruct ts; simplify_tc_goal.
+  all: unfold type_update_cast in *; destruct ts; simplify_tc_goal.
 Qed.
 
 Lemma check_single_extend_top: forall C e ts ts2 ts0,
@@ -724,6 +727,7 @@ Proof.
       by apply type_update_preserve_unr in Htc.
   - by unfold type_update_ref_as_non_null in *; destruct ts; simplify_tc_goal.
   - by unfold type_update_i31_get in *; destruct ts; simplify_tc_goal.
+  all: unfold type_update_cast in *; destruct ts; simplify_tc_goal.
 Qed.
 
 Lemma value_type_select_subtyping: forall v1 v2 v3 v4 v,
@@ -765,6 +769,17 @@ Lemma is_i31_t_subtyping t1 t2 :
 Proof.
   unfold value_subtyping.
   move => Hsub Htype. remove_bools_options; subst => //.
+Qed.
+
+Lemma cast_input_type_subtyping types target t1 t2 input :
+  t1 <t: t2 ->
+  cast_input_type types target t2 = Some input ->
+  exists input', cast_input_type types target t1 = Some input'.
+Proof.
+  move/orP => [/eqP ->|/eqP ->] Checked; first by eexists; eauto.
+  unfold cast_input_type in *.
+  destruct (source_heap_top types (ref_heap target)); last discriminate.
+  by eexists.
 Qed.
 
 Lemma check_single_subtyping: forall C e ct1 ct1' ct2,
@@ -871,12 +886,27 @@ Proof.
     + replace (is_ref_t t1') with true; last by destruct t1, t1'.
       by eexists; split; eauto => /=; resolve_subtyping.
   - unfold type_update_i31_get in *; simpl in *.
+    {
     destruct ct1 as [[|t1 ts1] unr]; destruct ct1' as [[|t1' ts1'] [|]];
       unfold ct_subtyping, c_types_agree in *; simpl in *; simplify_tc_goal;
       try by (eexists; split; eauto => //=; try rewrite take0 => //; resolve_subtyping).
     all: replace (is_i31_t t1') with true;
       last by symmetry; eapply is_i31_t_subtyping; eauto.
     all: by eexists; split; eauto => /=; resolve_subtyping.
+    }
+  all: unfold type_update_cast in *;
+    destruct ct1 as [[|t1 ts1] unr]; destruct ct1' as [[|t1' ts1'] [|]];
+    unfold ct_subtyping, c_types_agree in *; simpl in *; simplify_tc_goal.
+  all: try by eexists; split; eauto => //=; resolve_subtyping.
+  - destruct (@cast_input_type_subtyping (tc_types C) r T_bot t1 v
+      ltac:(by rewrite /value_subtyping eq_refl orbT) Hoption) as [chosen Accepted]. rewrite Accepted.
+    by eexists; split; eauto => //=; rewrite take0.
+  all: first [
+    destruct (@cast_input_type_subtyping (tc_types C) r T_bot t1 v
+      ltac:(by rewrite /value_subtyping eq_refl orbT) Hoption) as [chosen Accepted]; rewrite Accepted |
+    destruct (@cast_input_type_subtyping (tc_types C) r t1' t1 v
+      ltac:(by resolve_subtyping) Hoption) as [chosen Accepted]; rewrite Accepted ].
+  all: by eexists; split; eauto => //=; try rewrite take0 => //; resolve_subtyping.
 Qed.
 
 Lemma check_subtyping: forall C es ct1 ct1' ct2,
@@ -923,6 +953,7 @@ Proof.
     + do 3 (try destruct cts1 => //); simplify_tc_goal; by apply type_update_preserve_top in Hcheck.
   - by unfold type_update_ref_as_non_null in Hcheck; destruct cts1; simplify_tc_goal.
   - by unfold type_update_i31_get in Hcheck; destruct cts1; simplify_tc_goal.
+  all: unfold type_update_cast in Hcheck; destruct cts1; simplify_tc_goal.
 Qed.
 
 Lemma check_preserve_top: forall C es cts1 cts2 unr,
@@ -1312,6 +1343,68 @@ Qed.
   Coq is reluctant to accept that the mutual recursive proof actually terminates, so we use the
   meausre we defined above for that purpose.
 *)
+Lemma cast_input_type_sound types target actual chosen :
+  cast_input_type types target actual = Some chosen ->
+  exists input top,
+    chosen = T_ref input /\
+    source_heap_top types target.(ref_heap) = Some top /\
+    source_heap_top types input.(ref_heap) = Some top /\
+    actual <t: chosen.
+Proof.
+  unfold cast_input_type.
+  destruct (source_heap_top types (ref_heap target)) as [top|] eqn:Target;
+    last discriminate.
+  destruct actual as [n|v|input|]; try discriminate.
+  - destruct (source_heap_top types (ref_heap input)) as [root|] eqn:Input;
+      last discriminate.
+    destruct (heap_type_eq_dec top root) as [Equal|]; last discriminate.
+    subst root. move => [<-]. exists input, top.
+    repeat split; try assumption. by rewrite /value_subtyping eq_refl.
+  - move => [<-]. exists target, top. repeat split; try assumption.
+Qed.
+
+Lemma type_update_cast_as_update types target output ct chosen :
+  cast_input_type types target (head T_bot (CT_type ct)) = Some chosen ->
+  type_update_cast types target output ct = type_update ct [::chosen] [::output].
+Proof.
+  move => Checked.
+  have Sound := cast_input_type_sound Checked.
+  destruct Sound as [input [top [Equal [Target [Input Subtype]]]]].
+  unfold type_update_cast. rewrite Checked.
+  destruct ct as [[|actual rest] unr]; simpl in *.
+  - by destruct unr.
+  - unfold type_update. simpl.
+    by rewrite Subtype.
+Qed.
+
+Lemma type_update_cast_bet C cts cts' tm target instruction output :
+  (forall input top,
+    source_heap_top (tc_types C) target.(ref_heap) = Some top ->
+    source_heap_top (tc_types C) input.(ref_heap) = Some top ->
+    be_typing C [::instruction] (Tf [::T_ref input] [::output])) ->
+  type_update_cast (tc_types (context_reverse C)) target output cts = Some cts' ->
+  c_types_agree cts' tm ->
+  exists tn, c_types_agree cts tn /\
+    be_typing C [::instruction] (Tf (rev tn) (rev tm)).
+Proof.
+  move => Rule Checked Agree.
+  unfold type_update_cast in Checked.
+  destruct (cast_input_type (tc_types (context_reverse C)) target
+    (head T_bot (CT_type cts))) as [chosen|] eqn:Input; last discriminate.
+  have Update : type_update cts [::chosen] [::output] = Some cts'.
+  { rewrite -(type_update_cast_as_update output Input).
+    by rewrite /type_update_cast Input. }
+  destruct (cast_input_type_sound Input) as [ref [top [Equal [Target [Accepted Subtype]]]]].
+  subst chosen.
+  cbn [context_reverse tc_types] in Target, Accepted.
+  rewrite source_heap_top_reverse in Target.
+  rewrite source_heap_top_reverse in Accepted.
+  destruct (type_update_agree_subtyping Update Agree) as [tn [Initial Sub]].
+  exists tn. split; first exact Initial.
+  eapply bet_subtyping; last exact Sub.
+  exact (Rule ref top Target Accepted).
+Qed.
+
 Lemma tc_to_bet_conj d:
   ( forall C cts bes tm cts',
   be_size_list bes <= d ->
@@ -1641,6 +1734,10 @@ Proof.
        exact Hsub.
      + by resolve_tc_be_typing.
      + by eapply type_update_i31_get_bet; eauto.
+     + eapply type_update_cast_bet; try eassumption.
+       move => input top Target Input. by eapply bet_ref_test; eauto.
+     + eapply type_update_cast_bet; try eassumption.
+       move => input top Target Input. by eapply bet_ref_cast; eauto.
 Qed.
       
 Lemma tc_to_bet_list: forall C cts bes tm cts',
@@ -1742,6 +1839,14 @@ Proof.
       }
      + unfold type_update_ref_as_non_null; simpl.
        rewrite H.
+       by unfold c_types_agree; simplify_tc_goal.
+     + unfold type_update_cast, cast_input_type; simpl.
+       rewrite !source_heap_top_reverse H H0.
+       destruct (heap_type_eq_dec top top); last contradiction.
+       by unfold c_types_agree; simplify_tc_goal.
+     + unfold type_update_cast, cast_input_type; simpl.
+       rewrite !source_heap_top_reverse H H0.
+       destruct (heap_type_eq_dec top top); last contradiction.
        by unfold c_types_agree; simplify_tc_goal.
 Qed.
       

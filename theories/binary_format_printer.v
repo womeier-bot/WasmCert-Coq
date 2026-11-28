@@ -261,6 +261,12 @@ Fixpoint binary_of_be (be : basic_instruction) : list byte :=
   | BI_ref_i31 => [::xfb; x1c]
   | BI_i31_get SX_S => [::xfb; x1d]
   | BI_i31_get SX_U => [::xfb; x1e]
+  | BI_ref_test target =>
+      xfb :: (if target.(ref_nullable) then x15 else x14) ::
+        binary_of_heap_type target.(ref_heap)
+  | BI_ref_cast target =>
+      xfb :: (if target.(ref_nullable) then x17 else x16) ::
+        binary_of_heap_type target.(ref_heap)
                         
   | BI_drop => x1a :: nil
   | BI_select None => x1b :: nil

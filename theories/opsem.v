@@ -5,6 +5,7 @@
 From Stdlib Require Import ZArith.
 From mathcomp Require Import ssreflect ssrfun ssrnat ssrbool eqtype seq.
 Require Export operations host.
+From Wasm Require Import typing.
 
 (* see common.v *)
 Set SsrOldRewriteGoalsOrder.
@@ -734,6 +735,19 @@ Inductive reduce : host_state -> store_record -> frame -> list administrative_in
   | r_return_call_ref_null : forall hs s f x h,
       reduce hs s f [::$V (VAL_ref (VAL_ref_null h)); AI_basic (BI_return_call_ref x)]
         hs s f [::AI_trap]
+  | r_ref_cast_success : forall hs s f target ref,
+      source_value_typing s f.(f_inst) (VAL_ref (cast_reference ref)) (T_ref target) = true ->
+      reduce hs s f [:: $V (VAL_ref ref); AI_basic (BI_ref_cast target)]
+        hs s f [:: $V (VAL_ref (cast_reference ref))]
+  | r_ref_cast_failure : forall hs s f target ref,
+      source_value_typing s f.(f_inst) (VAL_ref (cast_reference ref)) (T_ref target) = false ->
+      reduce hs s f [:: $V (VAL_ref ref); AI_basic (BI_ref_cast target)]
+        hs s f [:: AI_trap]
+  | r_ref_test : forall hs s f target ref,
+      reduce hs s f [:: $V (VAL_ref ref); AI_basic (BI_ref_test target)]
+        hs s f [:: $VN (VAL_int32 (Wasm_int.int_of_Z i32m
+          (if source_value_typing s f.(f_inst) (VAL_ref (cast_reference ref)) (T_ref target)
+           then 1%Z else 0%Z)))]
   .
 
 Definition reduce_tuple hs_s_f_es hs'_s'_f'_es' : Prop :=

@@ -843,7 +843,9 @@ Proof.
       (* BI_return_call_ref x *) x |
       (* BI_br_on_non_null x *) x |
       (* BI_ref_i31 *) |
-      (* BI_i31_get signed *) signed ] |
+      (* BI_i31_get signed *) signed |
+      (* BI_ref_test target *) target |
+      (* BI_ref_cast target *) target ] |
       (* AI_trap *) |
       (* AI_ref a *) a |
       (* AI_ref_extern a *) a |
@@ -2090,6 +2092,30 @@ the condition that all values should live in the operand stack. *)
           None), d>> => //.
         resolve_reduce_ctx vs0 es0.
         by apply r_simple, rs_i31_get.
+
+    (* AI_basic BI_ref_test *)
+    - destruct vs0 as [|v vs0]; first by no_args.
+      assert_value_ref v.
+      apply <<hs, (s, (fc, lcs) :: ccs',
+        (VAL_num (VAL_int32 (Wasm_int.int_of_Z i32m
+          (if source_value_typing s fc.(FC_frame).(f_inst) (VAL_ref (cast_reference v)) (T_ref target)
+           then 1%Z else 0%Z))) :: vs0, es0), None), d>> => //.
+      resolve_reduce_ctx vs0 es0.
+      by apply r_ref_test.
+
+    (* AI_basic BI_ref_cast *)
+    - destruct vs0 as [|v vs0]; first by no_args.
+      assert_value_ref v.
+      destruct (source_value_typing s fc.(FC_frame).(f_inst)
+        (VAL_ref (cast_reference v)) (T_ref target)) eqn:Matched.
+      + apply <<hs, (s, (fc, lcs) :: ccs',
+          (VAL_ref (cast_reference v) :: vs0, es0), None), d>> => //.
+        resolve_reduce_ctx vs0 es0.
+        by apply r_ref_cast_success.
+      + apply <<hs, (s, (fc, lcs) :: ccs',
+          (vs0, es0), Some AI_trap), d>> => //.
+        resolve_reduce_ctx vs0 es0.
+        by apply r_ref_cast_failure.
 
     (* AI_trap *)
     - destruct ((vs0 == nil) && (es0 == nil)) eqn:Hscnil; move/andP in Hscnil.

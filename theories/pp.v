@@ -610,6 +610,10 @@ Fixpoint pp_basic_instruction (i : indentation) (be : basic_instruction) : strin
   | BI_ref_i31 => indent i (with_fg be_style "ref.i31" ++ newline)
   | BI_i31_get SX_S => indent i (with_fg be_style "i31.get_s" ++ newline)
   | BI_i31_get SX_U => indent i (with_fg be_style "i31.get_u" ++ newline)
+  | BI_ref_test target => indent i (with_fg be_style
+      "ref.test " ++ pp_reference_type target ++ newline)
+  | BI_ref_cast target => indent i (with_fg be_style
+      "ref.cast " ++ pp_reference_type target ++ newline)
   | BI_call_ref x => indent i (with_fg be_style "call_ref " ++ pp_id x ++ newline)
   | BI_return_call_ref x => indent i (with_fg be_style "return_call_ref " ++ pp_id x ++ newline)
   | BI_br_on_non_null x => indent i (with_fg be_style "br_on_non_null " ++ pp_id x ++ newline)

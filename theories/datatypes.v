@@ -220,6 +220,26 @@ Arguments subtype_composite {V I F} _.
 Definition source_subtype := subtype value_type typeidx function_type.
 Definition recursive_type := list source_subtype.
 
+(* Indexed targets are classified from their declaration's composite kind,
+   never from numeric identity or equality of expanded signatures. *)
+Definition source_heap_top (types : list source_subtype) (heap : heap_type) :
+    option heap_type :=
+  match heap with
+  | HT_func | HT_nofunc => Some HT_func
+  | HT_extern | HT_noextern => Some HT_extern
+  | HT_exn | HT_noexn => Some HT_exn
+  | HT_any | HT_eq | HT_i31 | HT_struct | HT_array | HT_none => Some HT_any
+  | HT_type i =>
+      match List.nth_error types (N.to_nat i) with
+      | Some declaration =>
+          match declaration.(subtype_composite) with
+          | Comp_func _ => Some HT_func
+          | Comp_struct _ | Comp_array _ => Some HT_any
+          end
+      | None => None
+      end
+  end.
+
 Inductive closed_type_use : Set :=
 | CT_rec : N -> closed_type_use
 | CT_def : defined_type -> closed_type_use.
@@ -718,6 +738,8 @@ Instructions in this group affect the flow of control.
   | BI_br_on_non_null : labelidx -> basic_instruction
   | BI_ref_i31
   | BI_i31_get : sx -> basic_instruction
+  | BI_ref_test : reference_type -> basic_instruction
+  | BI_ref_cast : reference_type -> basic_instruction
   .
 
 

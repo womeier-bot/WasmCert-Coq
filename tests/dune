@@ -46,6 +46,13 @@
 
 (rule
  (alias runtest)
+ (deps gc_cast_binary.py)
+ (action
+  (run python3 %{dep:gc_cast_binary.py}
+    %{exe:../src/wasm_coq_interpreter.exe})))
+
+(rule
+ (alias runtest)
  (deps gc_declarations_binary.py)
  (action
   (run python3 %{dep:gc_declarations_binary.py}
