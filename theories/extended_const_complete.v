@@ -30,6 +30,7 @@ Definition const_environment_typed (typing_store runtime_store : store_record)
    canonical_registry_valid typing_store.(s_types) /\
    runtime_store.(s_types) = typing_store.(s_types) /\
    runtime_store.(s_funcs) = typing_store.(s_funcs) /\
+   runtime_store.(s_gc) = typing_store.(s_gc) /\
    length C.(tc_types) = length f.(f_inst).(inst_defined_types) /\
    List.Forall (fun id => exists declaration,
      expand_defined_type typing_store.(s_types) id = Some declaration)
@@ -59,7 +60,7 @@ Lemma const_checker_step_complete typing_store runtime_store f C e ts vs ct' :
      List.Forall2 (fun v t =>
        value_typing typing_store f.(f_inst).(inst_defined_types) v t) vs' ts'.
 Proof.
-   move => [Hfunc [Hglob [Hlength [Registry [Types [Functions [Scope Registered]]]]]]]
+   move => [Hfunc [Hglob [Hlength [Registry [Types [Functions [Objects [Scope Registered]]]]]]]]
      Hconst Hstack Hcheck.
   destruct e; cbn [extended_const_expr const_expr] in Hconst => //.
   - (* numeric constant *)
@@ -197,7 +198,7 @@ Lemma const_environment_reverse typing_store runtime_store f C :
   const_environment_typed typing_store runtime_store f C ->
   const_environment_typed typing_store runtime_store f (type_checker.context_reverse C).
 Proof.
-   move => [Hfunc [Hglob [Hlen [Registry [Types [Functions [Scope Registered]]]]]]].
+   move => [Hfunc [Hglob [Hlen [Registry [Types [Functions [Objects [Scope Registered]]]]]]]].
    split.
    - move => i Hbound. apply Hfunc.
      by rewrite /= List.length_map in Hbound.
@@ -272,7 +273,7 @@ Lemma const_environment_add_global typing_store runtime_store f C g closed v :
     (const_frame_add_global f (N.of_nat (length runtime_store.(s_globals))) g.(modglob_type))
     (const_context_add_global C g.(modglob_type)).
 Proof.
-  move => [Hfunc [Hglob [Hlen [Registry [Types [Functions [Scope Registered]]]]]]] Hvalue.
+  move => [Hfunc [Hglob [Hlen [Registry [Types [Functions [Objects [Scope Registered]]]]]]]] Hvalue.
   split; first exact Hfunc.
   split.
   - move => i gt Hlookup.
@@ -301,6 +302,7 @@ Proof.
     + split; first exact Registry.
       split; first exact Types.
       split; first exact Functions.
+      split; first exact Objects.
       split; [exact Scope|exact Registered].
 Qed.
 
@@ -332,8 +334,8 @@ Proof.
       eexists. split; [reflexivity|exact Hvalue]. }
     destruct Closing as [closed [Closed Accepted]].
     have RuntimeAccepted : closed_value_typing runtime_store v (tg_t closed).
-    { destruct Henv as [Fun [Global [Len [Reg [Types [Functions Tail]]]]]].
-      rewrite (closed_value_typing_world v (tg_t closed) Types Functions).
+    { destruct Henv as [Fun [Global [Len [Reg [Types [Functions [Objects Tail]]]]]]].
+      rewrite (closed_value_typing_world v (tg_t closed) Types Functions Objects).
       exact Accepted. }
     specialize (const_environment_add_global _ _ _ _ _ closed _ Henv Hvalue) as Henv1.
     specialize (IH _ _ _ Henv1 Htail) as [s' [f' [vs [Hchain [Hvalues Henv']]]]].
@@ -433,6 +435,7 @@ Proof.
         rewrite List.length_map in Length.
         by rewrite Hglob Hglen Hglen' Length.
       * split; first exact Registry.
+        split; first reflexivity.
         split; first reflexivity.
         split; first reflexivity.
         split; [exact Scope|exact Expansions].

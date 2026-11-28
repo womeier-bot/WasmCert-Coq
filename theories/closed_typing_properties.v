@@ -1063,7 +1063,7 @@ Proof.
         e_typing s C [v_to_e (VAL_ref ref)]
           (Closed_ft [] [CO_value (closed_reference_value (Closed_ref nullable heap))])).
       destruct ref; intro Typed; simpl v_to_e;
-        [apply ety_ref_null|apply ety_ref|apply ety_ref_extern|apply ety_ref_i31];
+        [apply ety_ref_null|apply ety_ref|apply ety_ref_extern|apply ety_ref_i31|apply ety_ref_gc];
         exact Typed.
 Qed.
 

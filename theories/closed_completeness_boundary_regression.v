@@ -33,7 +33,7 @@ Definition boundary_function : funcinst :=
   FC_func_native (Tf [] []) boundary_producer_instance (Build_module_func 1 [] []).
 
 Definition boundary_store : store_record :=
-  Build_store_record [boundary_function] [] [] [] [] [] boundary_registry.
+  Build_store_record [boundary_function] [] [] [] [] [] boundary_registry [].
 
 Definition boundary_module : module :=
   Build_module [boundary_consumer_types] [] [] [] [] [] [] None

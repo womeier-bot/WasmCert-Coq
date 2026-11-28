@@ -65,6 +65,12 @@ Definition typeof_ref (s: store_record) (v: value_ref) : option reference_type :
       end
   | VAL_ref_extern eaddr => Some T_externref
   | VAL_ref_i31 _ => Some (Ref_type false HT_i31)
+  | VAL_ref_gc addr =>
+      match lookup_N s.(s_gc) addr with
+      | Some object => option_map (Ref_type false)
+          (defined_heap_kind s.(s_types) object.(gcinst_type))
+      | None => None
+      end
   end.
 
 Definition typeof_value (s: store_record) (v: value) : option value_type :=
@@ -91,6 +97,10 @@ Definition typeof_closed_ref (s : store_record) (v : value_ref) :
         (lookup_func_defined_type s address)
   | VAL_ref_extern _ => Some (Closed_ref false (CH_abstract HT_extern))
   | VAL_ref_i31 _ => Some (Closed_ref false (CH_abstract HT_i31))
+  | VAL_ref_gc address =>
+      option_map (fun object =>
+        Closed_ref false (CH_defined (CT_def object.(gcinst_type))))
+        (lookup_N s.(s_gc) address)
   end.
 
 Definition typeof_closed_value (s : store_record) (v : value) : option closed_value_type :=
@@ -498,6 +508,12 @@ Inductive be_typing : t_context -> seq basic_instruction -> instr_type -> Prop :
   source_heap_top C.(tc_types) input.(ref_heap) = Some top ->
   be_typing C [::BI_ref_cast tested]
     (Tf [::T_ref input] [::T_ref tested])
+| bet_struct_new : forall C default index fields inputs,
+  lookup_struct_type C.(tc_types) index = Some fields ->
+  struct_new_valid default fields ->
+  all2 field_operand_matches inputs (struct_new_inputs default fields) ->
+  be_typing C [::BI_struct_new default index]
+    (Tf inputs [::T_ref (Ref_type false (HT_type index))])
 .
 
 Definition expr_typing (C: t_context) (bes: list basic_instruction) (ts: result_type) : Prop :=
@@ -943,6 +959,9 @@ Inductive e_typing : store_record -> closed_t_context -> seq administrative_inst
 | ety_ref : forall s C address t,
   closed_value_typing s (VAL_ref (VAL_ref_func address)) (closed_reference_value t) ->
   e_typing s C [::AI_ref address] (Closed_ft [::] [::CO_value (closed_reference_value t)])
+| ety_ref_gc : forall s C address t,
+  closed_value_typing s (VAL_ref (VAL_ref_gc address)) (closed_reference_value t) ->
+  e_typing s C [::AI_ref_gc address] (Closed_ft [::] [::CO_value (closed_reference_value t)])
 
 with thread_typing : store_record -> option closed_operand_result_type -> thread -> closed_operand_result_type -> Prop :=
 | mk_thread_typing : forall s f es rs ts C C',
@@ -970,16 +989,31 @@ Definition funcinst_typing (s: store_record) (fi: funcinst) (tf0: function_type)
       gc_type_context.canonical_function_identityb s.(s_types) tf = true
   end.
 
+Definition gcinst_typing (s : store_record) (object : gcinst) : bool :=
+  match gc_type_context.expand_defined_type s.(s_types) object.(gcinst_type) with
+  | Some declaration =>
+      match declaration.(subtype_composite) with
+      | Comp_struct fields =>
+          (object.(gcinst_mutabilities) == List.map field_mutability fields) &&
+          all2 (fun value field =>
+            closed_value_typing s value (closed_storage_value_type field.(field_storage)))
+            object.(gcinst_fields) fields
+      | _ => false
+      end
+  | None => false
+  end.
+
 Definition store_typing (s : store_record) : Prop :=
   canonical_registry_validb s.(s_types) = true /\
   match s with
-  | Build_store_record fs tabs ms gs es ds types =>
+  | Build_store_record fs tabs ms gs es ds types objects =>
     (List.Forall (fun x => exists t, funcinst_typing s x t) fs) /\
     (List.Forall (fun x => exists t, tableinst_typing s x = Some t) tabs) /\
     (List.Forall (fun x => exists t, meminst_typing s x = Some t) ms) /\
     (List.Forall (fun x => exists t, globalinst_typing s x = Some t) gs) /\
     (List.Forall (fun x => exists t, eleminst_typing s x = Some t) es) /\
-    (List.Forall (fun x => exists t, datainst_typing s x = Some t) ds)
+    (List.Forall (fun x => exists t, datainst_typing s x = Some t) ds) /\
+    List.Forall (fun object => gcinst_typing s object = true) objects
   end.
 
 Definition config_typing (s: store_record) (th: thread) (ts: closed_operand_result_type) : Prop :=

@@ -531,6 +531,7 @@ Proof.
      | n f es
      | i31
      | null_heap
+     | gc_address
      ]; simpl in *; try by (injection Hdecomp as <- <- <-; unfold valid_ccs).
   - destruct acc as [ | [fc lcs] ccs'] => //.
     eapply IH in Hdecomp; eauto; apply split_vals_inv in Hsplit as ->.
@@ -564,6 +565,7 @@ Proof.
      | n f es
      | i31
      | null_heap
+     | gc_address
      ]; simpl in *; try by injection Hdecomp as <- <- <-.
   - injection Hdecomp as <- <- <- => /=.
     apply split_vals_nconst in Hsplit.
@@ -579,6 +581,8 @@ Proof.
      by rewrite ais_measure_cat ais_measure_cons /ais_measure => /=; lias.
    - injection Hdecomp as <- <- <- => /=.
       by apply split_vals_nconst in Hsplit.
+   - injection Hdecomp as <- <- <- => /=.
+     by apply split_vals_nconst in Hsplit.
    - injection Hdecomp as <- <- <- => /=.
      by apply split_vals_nconst in Hsplit.
 Qed.
@@ -718,6 +722,7 @@ Proof.
        | n f es
        | i31
        | null_heap
+       | gc_address
        ]; simpl in *; try by injection Hdecomp as <- <- <- => /=; apply split_vals_inv in Hsplit as ->.
     (* Label *)
     + destruct acc as [ | [fc lcs] ccs']; first by inversion Hdecomp => /=.

@@ -97,6 +97,13 @@ Definition be_principal_typing (C: t_context) (be: basic_instruction) (tf: instr
       exists input top, tf = Tf [::T_ref input] [::T_ref target] /\
         source_heap_top C.(tc_types) target.(ref_heap) = Some top /\
         source_heap_top C.(tc_types) input.(ref_heap) = Some top
+  | BI_struct_new default index =>
+      exists fields inputs,
+        tf = Tf inputs
+          [::T_ref (Ref_type false (HT_type index))] /\
+        lookup_struct_type C.(tc_types) index = Some fields /\
+        struct_new_valid default fields /\
+        all2 field_operand_matches inputs (struct_new_inputs default fields)
   | BI_ref_as_non_null =>
       exists t, tf = (Tf [::t] [::t]) /\ is_ref_t t
   | BI_call_ref _ | BI_return_call_ref _ => False
@@ -575,6 +582,9 @@ Definition e_principal_typing (s: store_record) (C: closed_t_context) (e: admini
   | AI_ref a =>
       exists t, tf = (Closed_ft nil [::CO_value (closed_reference_value t)]) /\
         closed_value_typing s (VAL_ref (VAL_ref_func a)) (closed_reference_value t)
+  | AI_ref_gc a =>
+      exists t, tf = (Closed_ft nil [::CO_value (closed_reference_value t)]) /\
+        closed_value_typing s (VAL_ref (VAL_ref_gc a)) (closed_reference_value t)
   | AI_invoke a =>
       exists tf0, tf = lift_closed_function_type tf0 /\
         closed_function_view s a tf0

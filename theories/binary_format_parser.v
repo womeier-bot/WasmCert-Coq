@@ -311,6 +311,11 @@ Definition parse_ref_cast {n} : byte_parser basic_instruction n :=
     ((assert_u32 22 &> ((fun heap => BI_ref_cast (Ref_type false heap)) <$> parse_source_heap_type)) <|>
      (assert_u32 23 &> ((fun heap => BI_ref_cast (Ref_type true heap)) <$> parse_source_heap_type))).
 
+Definition parse_struct_new {n} : byte_parser basic_instruction n :=
+  exact_byte xfb &>
+    ((assert_u32 0 &> (BI_struct_new false <$> parse_typeidx)) <|>
+     (assert_u32 1 &> (BI_struct_new true <$> parse_typeidx))).
+
 Definition parse_reference_instruction {n} : byte_parser basic_instruction n :=
   parse_ref_null <|>
   parse_ref_is_null <|>
@@ -320,6 +325,7 @@ Definition parse_reference_instruction {n} : byte_parser basic_instruction n :=
   parse_i31_get <|>
   parse_ref_test <|>
   parse_ref_cast <|>
+  parse_struct_new <|>
   parse_br_on_non_null.
 
 

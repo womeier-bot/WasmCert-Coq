@@ -784,6 +784,23 @@ Ltac unify_principal :=
 
 Section Host.
 
+Lemma field_operand_matches_refl type : field_operand_matches type type.
+Proof.
+  destruct type as [number|vector|[nullable heap]|]; simpl;
+    try by rewrite /value_subtyping eq_refl.
+  destruct (heap_type_eq_dec heap heap); last contradiction.
+  by destruct nullable.
+Qed.
+
+Lemma field_operand_matches_subtyping actual smaller expected :
+  smaller <t: actual ->
+  field_operand_matches actual expected ->
+  field_operand_matches smaller expected.
+Proof.
+  move/orP => [/eqP ->|/eqP ->] Match; first exact Match.
+  by destruct expected; rewrite /field_operand_matches /value_subtyping eq_refl orbT.
+Qed.
+
 Context {hfc: host_function_class} `{memory: BlockUpdateMemory}.
   
 Lemma value_typing_ref_impl: forall s names v t,
@@ -792,7 +809,7 @@ Lemma value_typing_ref_impl: forall s names v t,
 Proof.
   move => s names v t Hvt.
   destruct t as [n|w|r|]; try by exists r.
-  all: destruct v as [heap|address|address|payload]; try destruct heap;
+  all: destruct v as [heap|address|address|payload|address]; try destruct heap;
     unfold value_typing, closed_value_typing,
       typeof_closed_value, typeof_closed_ref in Hvt;
     simpl in Hvt; remove_bools_options; done.

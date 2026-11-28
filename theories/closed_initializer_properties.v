@@ -72,11 +72,12 @@ Proof.
   move => Registered Functions Types address fi Lookup.
   pose extended := Build_store_record (s.(s_funcs) ++ functions)
     s.(s_tables) s.(s_mems) s.(s_globals) s.(s_elems) s.(s_datas)
-    (s.(s_types) ++ groups).
+    (s.(s_types) ++ groups) s.(s_gc).
   have Extension : store_extension s extended.
   { unfold store_extension, extended. simpl.
     have Same := store_extension_same s.
     unfold store_extension in Same.
+    rewrite component_extension_gc_same andbT in Same.
     have Prefix : canonical_registry_prefixb (s_types s) (s_types s ++ groups).
     { apply canonical_registry_prefixb_correct. by exists groups. }
     have Funcs : component_extension func_extension (s_funcs s)
@@ -84,7 +85,7 @@ Proof.
     { unfold component_extension.
       rewrite !length_is_size size_cat leq_addr /=.
       rewrite take_size_cat; [apply all2_func_extension_same|reflexivity]. }
-    rewrite Funcs Prefix /=.
+    rewrite Funcs Prefix component_extension_gc_same /=.
     remove_bools_options.
     by rewrite H1 H2 H3 H4 H5. }
   rewrite -(function_reference_world (s := extended) (later := later) address

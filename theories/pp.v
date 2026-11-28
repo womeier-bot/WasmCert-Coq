@@ -400,6 +400,7 @@ Definition pp_value_ref (v : value_ref) : string :=
   | VAL_ref_func a => "funcref " ++ pp_addr a ++ newline
   | VAL_ref_extern a => "externref " ++ pp_addr a ++ newline
   | VAL_ref_i31 n => "i31ref " ++ pp_Z (Wasm_int.Int31.unsigned n) ++ newline
+  | VAL_ref_gc a => "gcref " ++ pp_addr a ++ newline
   end.
 
 Definition pp_value (v: value) : string :=
@@ -614,6 +615,9 @@ Fixpoint pp_basic_instruction (i : indentation) (be : basic_instruction) : strin
       "ref.test " ++ pp_reference_type target ++ newline)
   | BI_ref_cast target => indent i (with_fg be_style
       "ref.cast " ++ pp_reference_type target ++ newline)
+  | BI_struct_new default index => indent i
+      (with_fg be_style (if default then "struct.new_default " else "struct.new ") ++
+        pp_id index ++ newline)
   | BI_call_ref x => indent i (with_fg be_style "call_ref " ++ pp_id x ++ newline)
   | BI_return_call_ref x => indent i (with_fg be_style "return_call_ref " ++ pp_id x ++ newline)
   | BI_br_on_non_null x => indent i (with_fg be_style "br_on_non_null " ++ pp_id x ++ newline)
@@ -778,6 +782,7 @@ Fixpoint pp_administrative_instruction (n : indentation) (e : administrative_ins
   match e with
   | AI_basic be => pp_basic_instruction n be
   | AI_ref_null heap => pp_basic_instruction n (BI_ref_null heap)
+  | AI_ref_gc address => indent n ("gcref " ++ pp_addr address ++ newline)
   | AI_trap => indent n (with_fg ae_style "trap" ++ newline)
   | AI_ref a =>
     indent n (with_fg ae_style "ref " ++ pp_addr a ++ newline)

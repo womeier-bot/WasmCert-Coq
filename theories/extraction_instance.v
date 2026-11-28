@@ -228,6 +228,7 @@ Definition check_source_value := source_value_typing.
 Definition lower_null := lower_source_null.
 
 Definition empty_store_record : store_record := {|
+    s_gc := nil;
     s_funcs := nil;
     s_types := nil;
     s_tables := nil;

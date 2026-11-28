@@ -239,6 +239,68 @@ Proof.
     + by rewrite catA => /=.
 Qed.
 
+Lemma alloc_Xs_gc_unchanged {X Y : Type}
+    (allocate : store_record -> X -> store_record * Y) s xs s' addresses :
+  (forall old x later address,
+    allocate old x = (later, address) -> s_gc later = s_gc old) ->
+  alloc_Xs allocate s xs = (s', addresses) ->
+  s_gc s' = s_gc s.
+Proof.
+  move => Step Allocated.
+  eapply alloc_Xs_IP with
+    (R := fun old later _ _ => s_gc later = s_gc old) in Allocated; eauto.
+  move => old current x prefix allocated later address Next Previous.
+  by rewrite (Step _ _ _ _ (Logic.eq_sym Next)) Previous.
+Qed.
+
+Lemma alloc_funcs_gc_unchanged s codes inst s' addresses :
+  alloc_funcs s codes inst = (s', addresses) -> s_gc s' = s_gc s.
+Proof.
+  unfold alloc_funcs. apply alloc_Xs_gc_unchanged.
+  move => old code later address.
+  by rewrite /alloc_func /add_func; move => [<- _].
+Qed.
+
+Lemma alloc_tabs_gc_unchanged s types s' addresses :
+  alloc_tabs s types = (s', addresses) -> s_gc s' = s_gc s.
+Proof.
+  unfold alloc_tabs. apply alloc_Xs_gc_unchanged.
+  move => old [[[min max] elem] ref] later address.
+  by rewrite /alloc_tab /alloc_tab_ref /add_table /=; move => [<- _].
+Qed.
+
+Lemma alloc_mems_gc_unchanged s types s' addresses :
+  alloc_mems s types = (s', addresses) -> s_gc s' = s_gc s.
+Proof.
+  unfold alloc_mems. apply alloc_Xs_gc_unchanged.
+  move => old [min max] later address.
+  by rewrite /alloc_mem /add_mem; move => [<- _].
+Qed.
+
+Lemma alloc_globs_gc_unchanged s types values s' addresses :
+  alloc_globs s types values = (s', addresses) -> s_gc s' = s_gc s.
+Proof.
+  unfold alloc_globs. apply alloc_Xs_gc_unchanged.
+  move => old [type value] later address.
+  by rewrite /alloc_glob /add_glob; move => [<- _].
+Qed.
+
+Lemma alloc_elems_gc_unchanged s types values s' addresses :
+  alloc_elems s types values = (s', addresses) -> s_gc s' = s_gc s.
+Proof.
+  unfold alloc_elems. apply alloc_Xs_gc_unchanged.
+  move => old [type values'] later address.
+  by rewrite /alloc_elem /add_elem; move => [<- _].
+Qed.
+
+Lemma alloc_datas_gc_unchanged s datas s' addresses :
+  alloc_datas s datas = (s', addresses) -> s_gc s' = s_gc s.
+Proof.
+  unfold alloc_datas. apply alloc_Xs_gc_unchanged.
+  move => old data later address.
+  by rewrite /alloc_data /add_data; move => [<- _].
+Qed.
+
 Lemma alloc_table_iota_N modtables ws ws' l:
   alloc_tabs ws modtables = (ws', l) ->
   l = iota_N (length (s_tables ws)) (length modtables) /\
@@ -450,6 +512,9 @@ Proof.
     destruct es => //=; first by apply reduce_not_nil in Hred.
     by destruct es, l => //=.
   }
+  { destruct values => //=.
+    - by destruct v as [v|v|v]; destruct v.
+    - by destruct values. }
 Qed.
 
 Lemma reduce_trans_value hs1 s1 f1 v1 hs2 s2 f2 v2:
@@ -484,6 +549,7 @@ Proof.
     rewrite cats0.
     by eapply IHHred.
   }
+  { by destruct values as [|value values] => //=; destruct value as [value|value|value]; destruct value. }
 Qed.
 
 Lemma reduce_trans_ref_func hs1 s1 f1 x hs2 s2 f2 v:
@@ -526,6 +592,7 @@ Proof.
     rewrite cats0.
     by eapply IHHred.
   }
+  { by destruct values as [|value values] => //=; destruct value as [value|value|value]; destruct value. }
 Qed.
     
 Lemma reduce_trans_global_get hs s f hs' s' f' i v:

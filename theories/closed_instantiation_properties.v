@@ -445,7 +445,8 @@ Proof.
   destruct old, later.
   unfold store_extension, upd_s_types. simpl.
   rewrite canonical_registry_prefixb_refl andbT.
-  move/andP => [Components _]. exact Components.
+  move/andP => [/andP [Components _] Objects].
+  by rewrite Components Objects.
 Qed.
 
 Lemma imported_table_views C old later names imports sources values actual expected :
@@ -963,28 +964,30 @@ Qed.
 Lemma closed_value_typing_world s later value expected :
   s.(s_types) = later.(s_types) ->
   s.(s_funcs) = later.(s_funcs) ->
+  s.(s_gc) = later.(s_gc) ->
   closed_value_typing s value expected = closed_value_typing later value expected.
 Proof.
-  move => Types Functions.
+  move => Types Functions Objects.
   unfold closed_value_typing, typeof_closed_value, typeof_closed_ref,
     lookup_func_defined_type, funcinst_defined_type.
-  by rewrite Types Functions.
+  by rewrite Types Functions Objects.
 Qed.
 
 Lemma function_suffix_extension s functions groups :
   store_extension s
     (Build_store_record (s_funcs s ++ functions) (s_tables s) (s_mems s)
-      (s_globals s) (s_elems s) (s_datas s) (s_types s ++ groups)).
+      (s_globals s) (s_elems s) (s_datas s) (s_types s ++ groups) (s_gc s)).
 Proof.
   have Same := store_extension_same s.
   unfold store_extension in Same |- *. simpl.
+  rewrite component_extension_gc_same andbT in Same.
   have Prefix : canonical_registry_prefixb (s_types s) (s_types s ++ groups).
   { apply canonical_registry_prefixb_correct. by exists groups. }
   have Functions : component_extension func_extension (s_funcs s) (s_funcs s ++ functions).
   { unfold component_extension.
     rewrite !length_is_size size_cat leq_addr /=.
     rewrite take_size_cat; [apply all2_func_extension_same|reflexivity]. }
-  rewrite Functions Prefix /=.
+  rewrite Functions Prefix component_extension_gc_same /=.
   remove_bools_options. by rewrite H1 H2 H3 H4 H5.
 Qed.
 
@@ -1005,9 +1008,10 @@ Proof.
   destruct (close_type_groups_extension_public _ _ _ _ Closing) as [groups Prefix].
   pose inst := module_runtime_instance s m imports names source.
   have Facts := alloc_func_iota_N Allocated.
+  have Objects := alloc_funcs_gc_unchanged Allocated.
   have World : upd_s_types allocated registry =
       Build_store_record (s_funcs s ++ map (fun code => gen_func_instance code inst)
-        (mod_funcs m)) (s_tables s) (s_mems s) (s_globals s) (s_elems s) (s_datas s) registry.
+        (mod_funcs m)) (s_tables s) (s_mems s) (s_globals s) (s_elems s) (s_datas s) registry (s_gc s).
   { destruct s, allocated. simpl in *.
     destruct Facts as [_ [Functions [Tables [Memories [Globals [Elements Data]]]]]].
     subst. reflexivity. }

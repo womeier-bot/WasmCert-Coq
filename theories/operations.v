@@ -39,6 +39,41 @@ Definition lookup_function_type (types : type_context) (index : typeidx) :
 Definition resolve_inst_type (inst : moduleinst) (index : typeidx) : option defined_type :=
   lookup_N inst.(inst_defined_types) index.
 
+Definition lookup_struct_type (types : type_context) (index : typeidx) :
+    option (list (field_type value_type)) :=
+  match lookup_N types index with
+  | Some declaration =>
+      match declaration.(subtype_composite) with
+      | Comp_struct fields => Some fields
+      | _ => None
+      end
+  | None => None
+  end.
+
+Definition storage_value_type (storage : storage_type value_type) : value_type :=
+  match storage with
+  | ST_value t => t
+  | ST_packed _ => T_num T_i32
+  end.
+
+Definition struct_field_types (fields : list (field_type value_type)) : list value_type :=
+  List.map (fun field => storage_value_type field.(field_storage)) fields.
+
+Definition resolve_struct_type (s : store_record) (inst : moduleinst) (index : typeidx) :
+    option (defined_type * list (field_type closed_value_type)) :=
+  match resolve_inst_type inst index with
+  | Some id =>
+      match expand_defined_type s.(s_types) id with
+      | Some declaration =>
+          match declaration.(subtype_composite) with
+          | Comp_struct fields => Some (id, fields)
+          | _ => None
+          end
+      | None => None
+      end
+  | None => None
+  end.
+
 Definition expand_inst_type (s : store_record) (inst : moduleinst) (index : typeidx) :
     option closed_subtype :=
   match resolve_inst_type inst index with
@@ -295,6 +330,44 @@ Definition default_val (t: value_type) : option value :=
 
 Definition default_vals (ts : seq value_type) : option (seq value) :=
   those (map default_val ts).
+
+Definition struct_new_inputs default fields :=
+  if default then nil else struct_field_types fields.
+
+Definition struct_new_valid default fields : bool :=
+  if default then all (fun t => default_val t != None) (struct_field_types fields)
+  else true.
+
+Definition packed_field_width (packed : gc_packed_type) : Z :=
+  match packed with PT_i8 => 256%Z | PT_i16 => 65536%Z end.
+
+Definition pack_field_value (storage : storage_type closed_value_type) (v : value) :
+    option value :=
+  match storage with
+  | ST_value _ => Some v
+  | ST_packed packed =>
+      match v with
+      | VAL_num (VAL_int32 bits) =>
+          Some (VAL_num (VAL_int32 (Wasm_int.Int32.repr
+            (Z.modulo (Wasm_int.Int32.unsigned bits) (packed_field_width packed)))))
+      | _ => None
+      end
+  end.
+
+Definition closed_default_value registry (expected : closed_value_type) : option value :=
+  match expected with
+  | CV_num t => Some (VAL_num (bitzero t))
+  | CV_vec T_v128 => Some (VAL_vec (VAL_vec128 SIMD.v128_default))
+  | CV_ref true heap => option_map VAL_ref (lower_closed_null registry heap)
+  | CV_ref false _ => None
+  end.
+
+Definition closed_storage_value_type (storage : storage_type closed_value_type) :
+    closed_value_type :=
+  match storage with
+  | ST_value value => value
+  | ST_packed _ => CV_num T_i32
+  end.
 
 (** Source defaults above decide defaultability only. Execution closes the
     annotation in its defining instance and lowers indexed reference nulls. *)
@@ -876,6 +949,7 @@ Definition cl_type (cl : funcinst) : function_type :=
 
 Definition upd_s_func (s : store_record) (fs: list funcinst) : store_record :=
   {|
+    s_gc := s.(s_gc);
     s_types := s.(s_types);
     s_funcs := fs;
     s_tables := s.(s_tables);
@@ -887,10 +961,45 @@ Definition upd_s_func (s : store_record) (fs: list funcinst) : store_record :=
 
 Definition upd_s_types (s : store_record) (types : canonical_registry) : store_record :=
   Build_store_record s.(s_funcs) s.(s_tables) s.(s_mems) s.(s_globals)
-    s.(s_elems) s.(s_datas) types.
+    s.(s_elems) s.(s_datas) types s.(s_gc).
+
+Definition upd_s_gc (s : store_record) (objects : list gcinst) : store_record :=
+  Build_store_record s.(s_funcs) s.(s_tables) s.(s_mems) s.(s_globals)
+    s.(s_elems) s.(s_datas) s.(s_types) objects.
+
+Definition alloc_struct (s : store_record) id fields values :
+    option (store_record * value_ref) :=
+  if List.length fields == List.length values then
+    match those (List.map (fun '(field, value) =>
+        pack_field_value field.(field_storage) value) (List.combine fields values)) with
+    | Some packed =>
+        let object := Build_gcinst id (List.map field_mutability fields) packed in
+        Some (upd_s_gc s (s.(s_gc) ++ [::object]),
+          VAL_ref_gc (N.of_nat (List.length s.(s_gc))))
+    | None => None
+    end
+  else None.
+
+Definition interp_struct_new (s : store_record) inst default index values :
+    option (store_record * value_ref) :=
+  match resolve_struct_type s inst index with
+  | Some (id, fields) =>
+      if default then
+        if values == nil then
+          match those (List.map (fun field =>
+              closed_default_value s.(s_types)
+                (closed_storage_value_type field.(field_storage))) fields) with
+          | Some defaults => alloc_struct s id fields defaults
+          | None => None
+          end
+        else None
+      else alloc_struct s id fields values
+  | None => None
+  end.
 
 Definition upd_s_table (s : store_record) (ts: list tableinst) : store_record :=
   {|
+    s_gc := s.(s_gc);
     s_types := s.(s_types);
     s_funcs := s.(s_funcs);
     s_tables := ts;
@@ -902,6 +1011,7 @@ Definition upd_s_table (s : store_record) (ts: list tableinst) : store_record :=
 
 Definition upd_s_mem (s : store_record) (ms : list meminst) : store_record :=
   {|
+    s_gc := s.(s_gc);
     s_types := s.(s_types);
     s_funcs := s.(s_funcs);
     s_tables := s.(s_tables);
@@ -913,6 +1023,7 @@ Definition upd_s_mem (s : store_record) (ms : list meminst) : store_record :=
 
 Definition upd_s_global (s : store_record) (gs : list globalinst) : store_record :=
   {|
+    s_gc := s.(s_gc);
     s_types := s.(s_types);
     s_funcs := s.(s_funcs);
     s_tables := s.(s_tables);
@@ -924,6 +1035,7 @@ Definition upd_s_global (s : store_record) (gs : list globalinst) : store_record
 
 Definition upd_s_elem (s : store_record) (es : list eleminst) : store_record :=
   {|
+    s_gc := s.(s_gc);
     s_types := s.(s_types);
     s_funcs := s.(s_funcs);
     s_tables := s.(s_tables);
@@ -935,6 +1047,7 @@ Definition upd_s_elem (s : store_record) (es : list eleminst) : store_record :=
 
 Definition upd_s_data (s : store_record) (ds : list datainst) : store_record :=
   {|
+    s_gc := s.(s_gc);
     s_types := s.(s_types);
     s_funcs := s.(s_funcs);
     s_tables := s.(s_tables);
@@ -1012,7 +1125,7 @@ Definition stab_update (s: store_record) (inst: moduleinst) (x: tableidx) (i: el
             let: tab' := {| tableinst_type := tab.(tableinst_type);
                            tableinst_elem := set_nth tabv tab.(tableinst_elem) (N.to_nat i) tabv |} in
             let: tabs' := set_nth tab' s.(s_tables) (N.to_nat tabaddr) tab' in
-            Some (Build_store_record (s_funcs s) tabs' (s_mems s) (s_globals s) (s_elems s) (s_datas s) (s_types s))
+            Some (Build_store_record (s_funcs s) tabs' (s_mems s) (s_globals s) (s_elems s) (s_datas s) (s_types s) (s_gc s))
           else None
       | None => None
       end
@@ -1200,7 +1313,7 @@ Definition stab_grow (s: store_record) (inst: moduleinst) (x: tableidx) (n: N) (
           match growtable tab n tabinit with
           | Some tab' => 
               let tabs' := (set_nth tab' s.(s_tables) (N.to_nat tabaddr) tab') in
-              Some ((Build_store_record (s_funcs s) tabs' (s_mems s) (s_globals s) (s_elems s) (s_datas s) (s_types s)), tab_size tab)
+              Some ((Build_store_record (s_funcs s) tabs' (s_mems s) (s_globals s) (s_elems s) (s_datas s) (s_types s) (s_gc s)), tab_size tab)
           | None => None
           end
       | None => None
@@ -1224,7 +1337,7 @@ Definition selem_drop (s: store_record) (inst: moduleinst) (x: elemidx) : option
       | Some elem =>
           let empty_elem := {| eleminst_type := elem.(eleminst_type); eleminst_elem := [::] |} in
           let: elems' := set_nth empty_elem s.(s_elems) (N.to_nat eaddr) empty_elem in
-          Some (Build_store_record (s_funcs s) (s_tables s) (s_mems s) (s_globals s) elems' (s_datas s) (s_types s))
+          Some (Build_store_record (s_funcs s) (s_tables s) (s_mems s) (s_globals s) elems' (s_datas s) (s_types s) (s_gc s))
       | None => None
       end
   | None => None
@@ -1246,7 +1359,7 @@ Definition sdata_drop (s: store_record) (inst: moduleinst) (x: dataidx) : option
       | Some data =>
           let empty_data := {| datainst_data := [::] |} in
           let: datas' := set_nth empty_data s.(s_datas) (N.to_nat daddr) empty_data in
-          Some (Build_store_record (s_funcs s) (s_tables s) (s_mems s) (s_globals s) (s_elems s) datas' (s_types s))
+          Some (Build_store_record (s_funcs s) (s_tables s) (s_mems s) (s_globals s) (s_elems s) datas' (s_types s) (s_gc s))
       | None => None
       end
   | None => None
@@ -1257,7 +1370,7 @@ Definition supdate_glob_s (s : store_record) (k : globaladdr) (v : value) : opti
     (fun g =>
       let: g' := Build_globalinst (g_type g) v in
       let: gs' := set_nth g' (s_globals s) (N.to_nat k) g' in
-      Build_store_record (s_funcs s) (s_tables s) (s_mems s) gs' (s_elems s) (s_datas s) (s_types s))
+      Build_store_record (s_funcs s) (s_tables s) (s_mems s) gs' (s_elems s) (s_datas s) (s_types s) (s_gc s))
     (lookup_N (s_globals s) k).
 
 Definition supdate_glob (s : store_record) (i : moduleinst) (j : globalidx) (v : value) : option store_record :=
@@ -1307,6 +1420,28 @@ Definition component_extension {T: Type} (ext_rel: T -> T -> bool) (l1 l2: list 
   (length l1 <= length l2) &&
   all2 ext_rel l1 (take (length l1) l2).
 
+Fixpoint gc_fields_extension (fields : list mutability)
+    (old current : list value) : bool :=
+  match old, current with
+  | nil, nil => true
+  | old :: olds, current :: currents =>
+      match fields with
+      | field :: rest =>
+          (match field with
+           | MUT_const => old == current
+           | MUT_var => true
+           end) && gc_fields_extension rest olds currents
+      | nil => (old == current) && gc_fields_extension nil olds currents
+      end
+  | _, _ => false
+  end.
+
+Definition gc_extension (old current : gcinst) : bool :=
+  (old.(gcinst_type) == current.(gcinst_type)) &&
+  (old.(gcinst_mutabilities) == current.(gcinst_mutabilities)) &&
+  gc_fields_extension old.(gcinst_mutabilities)
+    old.(gcinst_fields) current.(gcinst_fields).
+
 (* The invariant of the typing context preserved by the opsem.
    The entire typing context used to be invariant in Wasm 1.0.
    However, with the introduction of the full table/memory types in Wasm 2.0,
@@ -1333,7 +1468,8 @@ Definition store_extension (s s' : store_record) : bool :=
   component_extension global_extension s.(s_globals) s'.(s_globals) &&
   component_extension elem_extension s.(s_elems) s'.(s_elems) &&
   component_extension data_extension s.(s_datas) s'.(s_datas) &&
-  canonical_registry_prefixb s.(s_types) s'.(s_types).
+  canonical_registry_prefixb s.(s_types) s'.(s_types) &&
+  component_extension gc_extension s.(s_gc) s'.(s_gc).
 
 Definition to_e_list (bes : list basic_instruction) : seq administrative_instruction :=
   map AI_basic bes.
@@ -1372,6 +1508,7 @@ Definition vref_to_e (vref: value_ref) : administrative_instruction :=
   | VAL_ref_func addr => AI_ref addr
   | VAL_ref_extern eaddr => AI_ref_extern eaddr
   | VAL_ref_i31 n => AI_ref_i31 n
+  | VAL_ref_gc addr => AI_ref_gc addr
   end.
 
 Definition v_to_e (v: value) : administrative_instruction :=
@@ -1392,6 +1529,7 @@ Definition e_to_vref (e: administrative_instruction) : value_ref :=
   | AI_ref addr => VAL_ref_func addr
   | AI_ref_extern eaddr => VAL_ref_extern eaddr
   | AI_ref_i31 n => VAL_ref_i31 n
+  | AI_ref_gc addr => VAL_ref_gc addr
   | _ => VAL_ref_null HT_func
   end.
 
@@ -1401,6 +1539,7 @@ Definition e_to_vref_opt (e: administrative_instruction) : option value_ref :=
   | AI_ref addr => Some (VAL_ref_func addr)
   | AI_ref_extern eaddr => Some (VAL_ref_extern eaddr)
   | AI_ref_i31 n => Some (VAL_ref_i31 n)
+  | AI_ref_gc addr => Some (VAL_ref_gc addr)
   | _ => None
   end.
 

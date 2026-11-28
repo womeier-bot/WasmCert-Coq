@@ -321,7 +321,7 @@ Proof.
   split.
   - case v => //=; move => v' <- => //=.
     by case v' => //=.
-  - case e => //=; move => e'. 2,3,4,5: by move => [<-].
+  - case e => //=; move => e'. 2,3,4,5,6: by move => [<-].
     case e' => //=; by move => ? [<-] => //.
 Qed.
 
@@ -338,7 +338,7 @@ Lemma ve_inj: forall v1 v2,
     v1 = v2.
 Proof.
   move => v1 v2.
-  destruct v1 as [ | | [| | |]]; destruct v2 as [ | | [| | |]] => //=; by move => [<-].
+  destruct v1 as [ | | [| | | |]]; destruct v2 as [ | | [| | | |]] => //=; by move => [<-].
 Qed.
 
 Lemma v_to_e_inj: forall l1 l2,
@@ -2054,6 +2054,58 @@ Proof.
     by lias.
 Qed.
     
+Lemma gc_fields_extension_refl mutabilities values :
+  gc_fields_extension mutabilities values values.
+Proof.
+  move: mutabilities. induction values; move => [|mut rest]; simpl => //;
+    rewrite ?eq_refl IHvalues //=.
+  by destruct mut.
+Qed.
+
+Lemma gc_fields_extension_trans mutabilities old middle current :
+  gc_fields_extension mutabilities old middle ->
+  gc_fields_extension mutabilities middle current ->
+  gc_fields_extension mutabilities old current.
+Proof.
+  move: mutabilities middle current.
+  induction old as [|a old IH]; move => [|mut rest] [|b middle] [|c current];
+    simpl => //.
+  - move/andP => [/eqP Equal First] /andP [/eqP Equal' Last].
+    subst b c. by rewrite eq_refl (IH nil _ _ First Last).
+  - destruct mut.
+    + move/andP => [/eqP Equal First] /andP [/eqP Equal' Last].
+      subst b c. by rewrite eq_refl (IH rest _ _ First Last).
+    + exact (IH rest middle current).
+Qed.
+
+Lemma gc_extension_refl object : gc_extension object object.
+Proof.
+  by rewrite /gc_extension !eq_refl /= gc_fields_extension_refl.
+Qed.
+
+Lemma gc_extension_trans : transitive gc_extension.
+Proof.
+  move => [a am av] [b bm bv] [c cm cv].
+  rewrite /gc_extension /=.
+   move/andP => [/andP [/eqP Identity /eqP Muts] First].
+   move/andP => [/andP [/eqP Identity' /eqP Muts'] Last].
+  subst b c bm cm.
+  by rewrite !eq_refl /= (gc_fields_extension_trans First Last).
+Qed.
+
+Lemma all2_gc_extension_same objects : all2 gc_extension objects objects.
+Proof.
+  induction objects; simpl => //.
+  by rewrite gc_extension_refl IHobjects.
+Qed.
+
+Lemma component_extension_gc_same objects :
+  component_extension gc_extension objects objects.
+Proof.
+  rewrite /component_extension length_is_size leqnn take_size /=.
+  exact (all2_gc_extension_same objects).
+Qed.
+
 Lemma store_extension_trans (s1 s2 s3: store_record):
   store_extension s1 s2 ->
   store_extension s2 s3 ->
@@ -2062,6 +2114,7 @@ Proof.
   move => Hext1 Hext2.
   unfold store_extension, operations.store_extension in *.
   remove_bools_options.
+  apply/andP; split; last by eapply component_extension_trans; eauto; apply gc_extension_trans.
   apply/andP; split; last by eapply gc_type_context_properties.canonical_registry_prefixb_trans; eauto.
   apply/andP; split; last by eapply component_extension_trans; eauto; apply data_extension_trans.
   apply/andP; split; last by eapply component_extension_trans; eauto; apply elem_extension_trans.
@@ -2083,6 +2136,7 @@ Proof.
   + by apply all2_global_extension_same.
   + by apply all2_elem_extension_same.
   + by apply all2_data_extension_same.
+  + by apply all2_gc_extension_same.
 Qed.
 
 Lemma component_extension_lookup {T: Type} (l1 l2: list T) f n x:
@@ -2104,8 +2158,20 @@ Qed.
 Lemma store_extension_type_groups s s' :
   store_extension s s' -> exists suffix, s'.(s_types) = s.(s_types) ++ suffix.
 Proof.
-  unfold store_extension. move/andP => [_ Prefix].
+  unfold store_extension. move/andP => [/andP [_ Prefix] _].
   now apply canonical_registry_prefixb_correct.
+Qed.
+
+Lemma store_extension_gc_identity s s' address object :
+  store_extension s s' ->
+  lookup_N s.(s_gc) address = Some object ->
+  exists later, lookup_N s'.(s_gc) address = Some later /\
+    gcinst_type object = gcinst_type later.
+Proof.
+  unfold store_extension. move/andP => [_ Objects] Lookup.
+  destruct (component_extension_lookup Objects Lookup) as [later [Later Matching]].
+  exists later. split; first exact Later.
+  move/andP: Matching => [/andP [/eqP Identity _] _]. exact Identity.
 Qed.
 
 Lemma store_extension_host_identity s s' source :
@@ -2513,7 +2579,7 @@ Lemma store_typing_data_lookup: forall s n x,
 Proof.
   move => s n x Hst Hnth.
   unfold store_typing in Hst; destruct s.
-  destruct Hst as [_ [_ [_ [_ [_ [_ Hd]]]]]]; simpl in *.
+  destruct Hst as [_ [_ [_ [_ [_ [_ [Hd _]]]]]]]; simpl in *.
   by eapply Forall_lookup in Hd; eauto.
 Qed.
 
@@ -2740,7 +2806,7 @@ Proof.
     by apply Hcontra in Heq.
   - specialize (split_vals_nconst Hsplit) as Hnconst.
     apply split_vals_inv in Hsplit as ->.
-    destruct e as [ | | | | | | j lvs les | | |].
+    destruct e as [ | | | | | | j lvs les | | | |].
     7: {
       destruct (Hrec (fun n => fe (S n)) les) as [IH | IH] => /=.
       (* measure *)
@@ -2793,6 +2859,7 @@ Proof.
   { intros.
     by eapply lfilled_not_nil; eauto.
   }
+  intros. by destruct values.
 Qed.
 
 End Host.

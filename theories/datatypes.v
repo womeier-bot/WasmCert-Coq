@@ -740,6 +740,7 @@ Instructions in this group affect the flow of control.
   | BI_i31_get : sx -> basic_instruction
   | BI_ref_test : reference_type -> basic_instruction
   | BI_ref_cast : reference_type -> basic_instruction
+  | BI_struct_new : bool -> typeidx -> basic_instruction
   .
 
 
@@ -766,6 +767,7 @@ Inductive value_ref : Set :=
 | VAL_ref_func: funcaddr -> value_ref
 | VAL_ref_extern: externaddr -> value_ref
 | VAL_ref_i31: i31bits -> value_ref
+| VAL_ref_gc: N -> value_ref
 .
 
 Inductive value : Type :=
@@ -773,6 +775,14 @@ Inductive value : Type :=
 | VAL_vec: value_vec -> value
 | VAL_ref: value_ref -> value
 .
+
+(* Store addresses and declared canonical identities are distinct spaces.
+   Fields contain runtime values, never source-indexed descriptors. *)
+Record gcinst : Type := {
+  gcinst_type : defined_type;
+  gcinst_mutabilities : list mutability;
+  gcinst_fields : list value;
+}.
 
 
 Section Modules.    
@@ -1201,6 +1211,7 @@ Record store_record : Type := (* s *) {
   s_datas: list datainst;
   (* Append-only canonical groups shared by instantiated modules. *)
   s_types : canonical_registry;
+  s_gc : list gcinst;
 }.
 
                             
@@ -1245,6 +1256,7 @@ Inductive administrative_instruction : Type := (* e *)
 | AI_frame : nat -> frame -> list administrative_instruction -> administrative_instruction
 | AI_ref_i31 : i31bits -> administrative_instruction
 | AI_ref_null : heap_type -> administrative_instruction
+| AI_ref_gc : N -> administrative_instruction
 .
 
 (** std-doc:

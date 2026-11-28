@@ -13,7 +13,7 @@ Definition unregistered_function : funcinst :=
   FC_func_native (Tf [] []) empty_moduleinst (Build_module_func N0 [] []).
 
 Definition unregistered_store : store_record :=
-  Build_store_record [unregistered_function] [] [] [] [] [] [].
+  Build_store_record [unregistered_function] [] [] [] [] [] [] [].
 
 Definition initializer_source : t_context :=
   Build_t_context [] [Tf [] []] [] [] [] [] [] [] [] None [N0] [].

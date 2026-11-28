@@ -103,6 +103,14 @@ Proof.
 
   remove_bools_options.
 
+  have GCfuncs := alloc_funcs_gc_unchanged Hallocfuncs.
+  have GCtabs := alloc_tabs_gc_unchanged Halloctabs.
+  have GCmems := alloc_mems_gc_unchanged Hallocmems.
+  have GCglobs := alloc_globs_gc_unchanged Hallocglobs.
+  have GCelems := alloc_elems_gc_unchanged Hallocelems.
+  have GCdatas := alloc_datas_gc_unchanged Hallocdatas.
+  have GCunchanged : s_gc s6 = s_gc s.
+  { by rewrite GCdatas GCelems GCglobs GCmems GCtabs GCfuncs. }
   apply alloc_func_iota_N in Hallocfuncs.
   apply alloc_table_iota_N in Halloctabs.
   apply alloc_mem_iota_N in Hallocmems.
@@ -124,6 +132,7 @@ Proof.
     extract_premise.
     destruct s, s1, s2, s3, s4, s5, s6; simpl in *; subst.
     unfold store_extension => /=.
+    rewrite component_extension_gc_same andbT.
     apply/andP; split; last first.
     { apply gc_type_context_properties.canonical_registry_prefixb_correct.
       apply gc_declaration_typing_properties.close_and_validate_type_groups_sound in Hclosed.
@@ -688,10 +697,11 @@ Proof.
       List.Forall (fun x => exists t, meminst_typing s x = Some t) (s_mems s) /\
       List.Forall (fun x => exists t, globalinst_typing s x = Some t) (s_globals s) /\
       List.Forall (fun x => exists t, eleminst_typing s x = Some t) (s_elems s) /\
-      List.Forall (fun x => exists t, datainst_typing s x = Some t) (s_datas s).
+      List.Forall (fun x => exists t, datainst_typing s x = Some t) (s_datas s) /\
+      List.Forall (fun object => gcinst_typing s object = true) (s_gc s).
   { destruct s. exact (proj2 HST). }
   destruct OldComponents as [OldFunctions [OldTables [OldMemories
-    [OldGlobals [OldElements OldData]]]]].
+    [OldGlobals [OldElements [OldData OldGC]]]]]].
   have TypedFunctions : List.Forall (fun x => exists t, funcinst_typing s' x t) (s_funcs s').
   { rewrite FunctionWorld List.Forall_app. split; last exact NewFunctionsTyped.
     by eapply store_extension_funcs_typing; eauto. }
@@ -711,6 +721,10 @@ Proof.
   { rewrite DataWorld List.Forall_app. split.
     - by eapply store_extension_datas_typing; eauto.
     - apply Forall_spec. move => n data Data. by exists tt. }
+  have TypedGC : List.Forall (fun object => gcinst_typing s' object = true) (s_gc s').
+  { have Objects : s_gc s' = s_gc s.
+    { rewrite (proj1 Hallocmodule) /=. exact GCunchanged. }
+    rewrite Objects. by eapply gcinsts_extension; eauto. }
   assert (store_typing s') as HST'.
   { split.
     - by apply canonical_registry_validb_correct.

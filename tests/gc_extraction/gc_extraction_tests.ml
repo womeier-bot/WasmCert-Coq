@@ -700,4 +700,66 @@ let () =
       Some (Closed_ft
         ([CV_ref (true, CH_defined (CT_def (id 1 0)))],
          [CV_ref (true, CH_defined (CT_def (id 0 0)))])));
+  (* Execute literal struct binaries through the actual certified step entry,
+     then inspect the allocated store payload, not a standalone pack API. *)
+  let octets ns =
+    let bytes = List.map Char.chr ns in
+    String.of_seq (List.to_seq bytes) in
+  let binary_section tag payload =
+    if String.length payload >= 128 then failwith "struct fixture section";
+    octets [tag; String.length payload] ^ payload in
+  let signed_leb n =
+    let rec encode n =
+      let low = n land 127 and rest = n asr 7 in
+      if (rest = 0 && low < 64) || (rest = -1 && low >= 64)
+      then [low] else (low lor 128) :: encode rest in
+    octets (encode n) in
+  let execute_struct body =
+    let code = octets [0] ^ body ^ octets [0x0b] in
+    let binary = octets [0; 0x61; 0x73; 0x6d; 1; 0; 0; 0] ^
+      binary_section 1 (octets [2; 0x5f; 2; 0x78; 1; 0x77; 0;
+                                0x60; 0; 1; 0x7f]) ^
+      binary_section 3 (octets [1; 1]) ^
+      binary_section 10 (octets [1; String.length code] ^ code) in
+    let parsed = match run_parse_module (List.of_seq (String.to_seq binary)) with
+      | Some m -> m | None -> failwith "struct binary parsing failed" in
+    let store, frame = match
+      Runtime.interp_instantiate_wrapper (Obj.magic ()) Runtime.empty_store_record parsed [] with
+      | Some (store, (frame, [])), _ -> store, frame
+      | _ -> failwith "struct binary validation/instantiation failed" in
+    let rec run fuel cfg depth =
+      if fuel = 0 then failwith "struct binary execution did not terminate";
+      match Runtime.run_one_step (Obj.magic ()) cfg depth with
+      | RSC_normal (_, next, next_depth) -> run (fuel - 1) next next_depth
+      | RSC_value (final_store, _, [VAL_num (VAL_int32 result)])
+          when BigZ.equal (Wasm_int.Int32.unsigned result) BigZ.zero -> final_store
+      | _ -> failwith "struct binary execution failed" in
+    let final_store = run 200 (Runtime.interp_cfg_of_wasm
+      (store, (frame, [AI_invoke (List.hd frame.f_inst.inst_funcs)]))) BigZ.zero in
+    final_store, frame.f_inst in
+  List.iter (fun n ->
+    let body = octets [0x41] ^ signed_leb n ^ octets [0x41] ^ signed_leb n ^
+      octets [0xfb; 0; 0; 0x1a; 0x41; 0] in
+    let final_store, inst = execute_struct body in
+    check ("main struct allocation stores one object " ^ string_of_int n)
+      (List.length final_store.s_gc = 1);
+    let object_ = List.hd final_store.s_gc in
+    check ("main struct allocation preserves canonical ID " ^ string_of_int n)
+      (Runtime.resolve_type inst BigZ.zero = Some object_.gcinst_type);
+    check ("main struct allocation preserves declared mutabilities " ^ string_of_int n)
+      (object_.gcinst_mutabilities = [MUT_var; MUT_const]);
+    check ("main struct allocation truncates i8/i16 fields " ^ string_of_int n)
+      (match object_.gcinst_fields with
+       | [VAL_num (VAL_int32 low8); VAL_num (VAL_int32 low16)] ->
+           BigZ.equal (Wasm_int.Int32.unsigned low8) (BigZ.of_int (n land 255)) &&
+           BigZ.equal (Wasm_int.Int32.unsigned low16) (BigZ.of_int (n land 65535))
+       | _ -> false))
+    [-2147483648; -65537; -1; 0; 127; 128; 255; 256; 32767; 32768; 65535; 65536];
+  let default_store, _ = execute_struct (octets [0xfb; 1; 0; 0x1a; 0x41; 0]) in
+  check "main struct.new_default initializes packed fields to zero"
+    (match (List.hd default_store.s_gc).gcinst_fields with
+     | [VAL_num (VAL_int32 a); VAL_num (VAL_int32 b)] ->
+         BigZ.equal (Wasm_int.Int32.unsigned a) BigZ.zero &&
+         BigZ.equal (Wasm_int.Int32.unsigned b) BigZ.zero
+     | _ -> false);
   Printf.printf "GC extraction: %d/%d checks passed\n" !checks !checks

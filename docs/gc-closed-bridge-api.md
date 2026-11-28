@@ -173,6 +173,44 @@ whole-module codec-correctness theorem.
 
 ## Consumer migration and remaining scope
 
+### Main struct allocation
+
+`BI_struct_new : bool -> typeidx -> basic_instruction` is the main allocation
+instruction (`false` = `struct.new`, `true` = `struct.new_default`), encoded
+with GC subopcodes 0/1 and a u32 type index. `resolve_struct_type` first resolves
+that index through the executing instance's `inst_defined_types`, then expands
+the canonical declaration and checks its struct kind.
+
+Runtime aggregate references use `VAL_ref_gc address` / `AI_ref_gc address`.
+The store appends `s_gc : list gcinst`, where each object records its
+`gcinst_type : defined_type`, `gcinst_mutabilities : list mutability`, and
+`gcinst_fields : list value`. The mutability cache must equal the actual
+canonical declaration's mutabilities in `gcinst_typing`; it is not a caller
+assumption. All old store updates/module allocation operations preserve `s_gc`.
+`gc_extension` preserves canonical identity, mutability metadata, immutable
+fields and field count while allowing mutable-field changes.
+
+`alloc_struct` packs i8/i16 payloads on allocation, appends the object to the
+real store and returns a fresh heap address. `interp_struct_new` resolves the
+actual declaration, supplies checked closed defaults when requested, and calls
+that allocator. `gc_struct_properties.v` proves declaration agreement,
+allocation totality/extension/payload typing, and typing of the returned
+canonical reference. These results are used by the main certified interpreter
+and main preservation, not merely by a separate aggregate evaluator.
+
+Field **operand** acceptance is separate from mutable-field declaration
+invariance. `field_operand_matches` supports exact/bottom operands and
+nullability refinement at the same heap binding; `consume_fields` checks each
+operand independently. `field_operand_acceptance` and
+`field_operands_acceptance` prove acceptance at the closed expected descriptor
+under actual instance names, including defined references. This does not
+identify distinct source indices or equate expanded signatures. The source
+profile does not yet implement arbitrary declared-path/alias operand matching.
+
+Allocating GC constructors are not routed through the existing pure constant
+evaluator. Stateful initializer support and struct access/mutation are separate
+remaining integrations; binary allocation support alone does not imply them.
+
 ### Main reference tests and casts
 
 `BI_ref_test : reference_type -> basic_instruction` and

@@ -31,7 +31,7 @@ Definition const_admin (e : administrative_instruction) : bool :=
   | AI_basic (BI_ref_null _) | AI_basic (BI_ref_func _)
    | AI_basic (BI_global_get _) | AI_basic (BI_binop _ _)
    | AI_basic BI_ref_i31
-   | AI_ref_null _ | AI_ref _ | AI_ref_extern _ | AI_ref_i31 _ | AI_trap => true
+   | AI_ref_null _ | AI_ref _ | AI_ref_extern _ | AI_ref_i31 _ | AI_ref_gc _ | AI_trap => true
   | _ => false
   end.
 

@@ -267,6 +267,8 @@ Fixpoint binary_of_be (be : basic_instruction) : list byte :=
   | BI_ref_cast target =>
       xfb :: (if target.(ref_nullable) then x17 else x16) ::
         binary_of_heap_type target.(ref_heap)
+  | BI_struct_new default index =>
+      xfb :: (if default then x01 else x00) :: binary_of_u32 index
                         
   | BI_drop => x1a :: nil
   | BI_select None => x1b :: nil

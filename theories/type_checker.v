@@ -46,12 +46,32 @@ Fixpoint consume (ct: checker_type) (cons : list value_type) : option checker_ty
       end
   end.
 
+Fixpoint consume_fields (ct : checker_type) (expected : list value_type) :
+    option checker_type :=
+  match expected with
+  | nil => Some ct
+  | target :: rest =>
+      match ct.(CT_type) with
+      | nil => if ct.(CT_unr) then Some <<nil, true>> else None
+      | actual :: stack =>
+          if field_operand_matches actual target
+          then consume_fields <<stack, ct.(CT_unr)>> rest
+          else None
+      end
+  end.
+
 Definition produce (t1 : checker_type) (t2: list value_type) : checker_type :=
   <<t2 ++ t1.(CT_type), t1.(CT_unr)>>.
 
 Definition type_update (ct : checker_type) (cons : list value_type) (prods : list value_type) : option checker_type :=
   match consume ct cons with
   | Some ct' => Some (produce ct' prods)
+  | None => None
+  end.
+
+Definition type_update_fields ct inputs outputs :=
+  match consume_fields ct inputs with
+  | Some remaining => Some (produce remaining outputs)
   | None => None
   end.
 
@@ -220,6 +240,15 @@ Fixpoint check_single (C : t_context) (ct : option checker_type) (be : basic_ins
           type_update_cast C.(tc_types) target (T_num T_i32) ts
       | BI_ref_cast target =>
           type_update_cast C.(tc_types) target (T_ref target) ts
+      | BI_struct_new default index =>
+          match lookup_struct_type C.(tc_types) index with
+          | Some fields =>
+              if struct_new_valid default fields then
+                type_update_fields ts (rev (struct_new_inputs default fields))
+                  [::T_ref (Ref_type false (HT_type index))]
+              else None
+          | None => None
+          end
       | BI_ref_as_non_null => type_update_ref_as_non_null ts
       (* Parsing and dispatch are available, but accepting these instructions
          requires closed indexed function reference typing. Never substitute
@@ -610,6 +639,15 @@ Proof.
   destruct heap; simpl; try reflexivity.
   rewrite List.nth_error_map.
   destruct (List.nth_error types (N.to_nat t)) as [[final supers composite]|];
+    simpl; try reflexivity.
+  by destruct composite.
+Qed.
+
+Lemma lookup_struct_type_reverse types index :
+  lookup_struct_type (map rev_source_subtype types) index = lookup_struct_type types index.
+Proof.
+  unfold lookup_struct_type, lookup_N. rewrite List.nth_error_map.
+  destruct (List.nth_error types (N.to_nat index)) as [[final supers composite]|];
     simpl; try reflexivity.
   by destruct composite.
 Qed.

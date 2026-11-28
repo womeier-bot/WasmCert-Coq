@@ -5,7 +5,8 @@ From Stdlib Require Import ZArith NArith Program.Equality Lia.
 From mathcomp Require Import ssreflect ssrfun ssrnat ssrbool eqtype seq.
 From Wasm Require Export operations host.
 From Wasm Require Import gc_runtime_type_properties closed_typing_properties
-  gc_declaration_typing_properties closed_source_translation closed_operand_properties.
+  gc_declaration_typing_properties closed_source_translation closed_operand_properties
+  gc_closed_runtime_properties gc_struct_properties.
 
 (* see common.v *)
 Set SsrOldRewriteGoalsOrder.
@@ -845,7 +846,8 @@ Proof.
       (* BI_ref_i31 *) |
       (* BI_i31_get signed *) signed |
       (* BI_ref_test target *) target |
-      (* BI_ref_cast target *) target ] |
+      (* BI_ref_cast target *) target |
+      (* BI_struct_new default index *) default index ] |
       (* AI_trap *) |
       (* AI_ref a *) a |
       (* AI_ref_extern a *) a |
@@ -854,7 +856,8 @@ Proof.
       (* AI_label ln les es *) ln les es |
       (* AI_frame ln lf es *) ln lf es |
       (* AI_ref_i31 n *) n |
-      (* AI_ref_null h *) h ].
+      (* AI_ref_null h *) h |
+      (* AI_ref_gc addr *) gcaddr ].
 
     (* AI_basic (BI_const _) *)
     (* This along with other value instructions are invalid, as it doesn't respect
@@ -1068,7 +1071,7 @@ the condition that all values should live in the operand stack. *)
     (* AI_basic BI_ref_is_null *)
     - destruct vs0 as [|v vs0]; first by no_args.
       assert_value_ref v.
-      destruct v as [ v | v | v | v ].
+      destruct v as [ v | v | v | v | v ].
       (* ref_null *)
       + apply <<hs, (s, (fc, lcs) :: ccs', ((VAL_num (VAL_int32 Wasm_int.Int32.one)) :: vs0, es0), None), d>> => //.
         resolve_reduce_ctx vs0 es0.
@@ -1086,6 +1089,10 @@ the condition that all values should live in the operand stack. *)
       + apply <<hs, (s, (fc, lcs) :: ccs', ((VAL_num (VAL_int32 Wasm_int.Int32.zero)) :: vs0, es0), None), d>> => //.
         resolve_reduce_ctx vs0 es0.
         replace (AI_ref_i31 v) with ($V (VAL_ref (VAL_ref_i31 v))) => //.
+        by apply r_simple, rs_ref_is_null_false.
+      + apply <<hs, (s, (fc, lcs) :: ccs', ((VAL_num (VAL_int32 Wasm_int.Int32.zero)) :: vs0, es0), None), d>> => //.
+        resolve_reduce_ctx vs0 es0.
+        replace (AI_ref_gc v) with ($V (VAL_ref (VAL_ref_gc v))) => //.
         by apply r_simple, rs_ref_is_null_false.
 
     (* AI_basic (BI_ref_func x) *)
@@ -1891,7 +1898,7 @@ the condition that all values should live in the operand stack. *)
       assert_i32 v.
       destruct (stab_elem s fc.(FC_frame).(f_inst) x ($nou32 v)) as [vref|] eqn:?.
       (* Some a *)
-      + destruct vref as [t | a | a | n].
+      + destruct vref as [t | a | a | n | a].
         (* ref_null *)
         * apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some AI_trap), d>> => //.
           resolve_reduce_ctx vs0 es0.
@@ -1924,6 +1931,10 @@ the condition that all values should live in the operand stack. *)
           pose proof (closed_frame_funcref_table_element
             _ _ _ _ _ _ _ _ _ _ Hstype Hftype HSourceContext Hconjl0 Hconjl1 Heqo) as TypedElement.
           discriminate.
+        * resolve_invalid_typing.
+          pose proof (closed_frame_funcref_table_element
+            _ _ _ _ _ _ _ _ _ _ Hstype Hftype HSourceContext Hconjl0 Hconjl1 Heqo) as TypedElement.
+          by rewrite (gc_reference_not_func s a true Hstype) in TypedElement.
       (* None *)
       + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some (AI_trap)), d>> => //.
         resolve_reduce_ctx vs0 es0.
@@ -1945,7 +1956,7 @@ the condition that all values should live in the operand stack. *)
       assert_i32 v.
       destruct (stab_elem s fc.(FC_frame).(f_inst) x ($nou32 v)) as [vref|] eqn:?.
       (* Some a *)
-      + destruct vref as [t | a | a | n].
+      + destruct vref as [t | a | a | n | a].
         (* ref_null *)
         * apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some AI_trap), d>> => //.
           resolve_reduce_ctx vs0 es0.
@@ -1981,6 +1992,10 @@ the condition that all values should live in the operand stack. *)
           pose proof (closed_frame_funcref_table_element
             _ _ _ _ _ _ _ _ _ _ Hstype Hftype HSourceContext Hconjl0 Hconjl1 Heqo) as TypedElement.
           discriminate.
+        * resolve_invalid_typing.
+          pose proof (closed_frame_funcref_table_element
+            _ _ _ _ _ _ _ _ _ _ Hstype Hftype HSourceContext Hconjl0 Hconjl1 Heqo) as TypedElement.
+          by rewrite (gc_reference_not_func s a true Hstype) in TypedElement.
       (* None *)
       + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some (AI_trap)), d>> => //.
         resolve_reduce_ctx vs0 es0.
@@ -1990,7 +2005,7 @@ the condition that all values should live in the operand stack. *)
     (* AI_basic BI_ref_as_non_null *)
     - destruct vs0 as [|v vs0]; first by no_args.
       assert_value_ref v.
-      destruct v as [t | a | a | n].
+      destruct v as [t | a | a | n | a].
       + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some AI_trap), d>> => //.
         resolve_reduce_ctx vs0 es0.
         by apply r_simple, rs_ref_as_non_null_null.
@@ -2010,10 +2025,16 @@ the condition that all values should live in the operand stack. *)
         replace (AI_ref_i31 n) with ($V (VAL_ref (VAL_ref_i31 n))) => //.
         by apply r_simple, rs_ref_as_non_null.
 
+      + apply <<hs, (s, (fc, lcs) :: ccs',
+                    (VAL_ref (VAL_ref_gc a) :: vs0, es0), None), d>> => //.
+        resolve_reduce_ctx vs0 es0.
+        replace (AI_ref_gc a) with ($V (VAL_ref (VAL_ref_gc a))) => //.
+        by apply r_simple, rs_ref_as_non_null.
+
     (* AI_basic (BI_call_ref x) *)
     - destruct vs0 as [|v vs0]; first by resolve_invalid_typing.
       destruct v as [v|v|v]; [by resolve_invalid_typing | by resolve_invalid_typing |].
-      destruct v as [h|a|a|n].
+      destruct v as [h|a|a|n|a].
       + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some AI_trap), d>> => //.
         resolve_reduce_ctx vs0 es0.
         by apply r_call_ref_null.
@@ -2022,11 +2043,12 @@ the condition that all values should live in the operand stack. *)
         by apply r_call_ref.
        + by resolve_invalid_typing.
        + by resolve_invalid_typing.
+       + by resolve_invalid_typing.
 
     (* AI_basic (BI_return_call_ref x) *)
     - destruct vs0 as [|v vs0]; first by resolve_invalid_typing.
       destruct v as [v|v|v]; [by resolve_invalid_typing | by resolve_invalid_typing |].
-      destruct v as [h|a|a|n].
+      destruct v as [h|a|a|n|a].
       + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some AI_trap), d>> => //.
         resolve_reduce_ctx vs0 es0.
         by apply r_return_call_ref_null.
@@ -2035,11 +2057,12 @@ the condition that all values should live in the operand stack. *)
         by apply r_return_call_ref.
        + by resolve_invalid_typing.
        + by resolve_invalid_typing.
+       + by resolve_invalid_typing.
 
     (* AI_basic (BI_br_on_non_null x) *)
     - destruct vs0 as [|v vs0]; first by no_args.
       assert_value_ref v.
-      destruct v as [h|a|a|n].
+      destruct v as [h|a|a|n|a].
       + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), None), d>> => //.
         resolve_reduce_ctx vs0 es0.
         by apply r_simple, rs_br_on_non_null_null.
@@ -2059,6 +2082,12 @@ the condition that all values should live in the operand stack. *)
         replace (AI_ref_i31 n) with ($V (VAL_ref (VAL_ref_i31 n))) => //.
         by apply r_simple, rs_br_on_non_null.
 
+      + apply <<hs, (s, (fc, lcs) :: ccs', (VAL_ref (VAL_ref_gc a) :: vs0, es0),
+                    Some (AI_basic (BI_br x))), d>> => //.
+        resolve_reduce_ctx vs0 es0.
+        replace (AI_ref_gc a) with ($V (VAL_ref (VAL_ref_gc a))) => //.
+        by apply r_simple, rs_br_on_non_null.
+
     (* AI_basic BI_ref_i31 *)
     - destruct vs0 as [|v vs0]; first by no_args.
       assert_value_num v.
@@ -2072,7 +2101,7 @@ the condition that all values should live in the operand stack. *)
     (* AI_basic BI_i31_get *)
     - destruct vs0 as [|v vs0]; first by no_args.
       assert_value_ref v.
-      destruct v as [h|a|a|n].
+      destruct v as [h|a|a|n|a].
       + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some AI_trap), d>> => //.
         resolve_reduce_ctx vs0 es0.
         by apply r_simple, rs_i31_get_null.
@@ -2092,6 +2121,12 @@ the condition that all values should live in the operand stack. *)
           None), d>> => //.
         resolve_reduce_ctx vs0 es0.
         by apply r_simple, rs_i31_get.
+      + { resolve_invalid_typing.
+          repeat match goal with b : bool |- _ => destruct b end.
+          all: resolve_invalid_value.
+          all: move: (gc_reference_not_i31 s nil a true)
+            (gc_reference_not_i31 s nil a false);
+            rewrite /value_typing /=; intros; congruence. }
 
     (* AI_basic BI_ref_test *)
     - destruct vs0 as [|v vs0]; first by no_args.
@@ -2116,6 +2151,69 @@ the condition that all values should live in the operand stack. *)
           (vs0, es0), Some AI_trap), d>> => //.
         resolve_reduce_ctx vs0 es0.
         by apply r_ref_cast_failure.
+
+    (* AI_basic BI_struct_new *)
+    - destruct (resolve_struct_type s fc.(FC_frame).(f_inst) index)
+        as [[id fields]|] eqn:Struct.
+      + pose arity := if default then 0%nat else length fields.
+        destruct (arity <= length vs0) eqn:Enough.
+        * destruct (interp_struct_new s fc.(FC_frame).(f_inst) default index
+            (rev (take arity vs0))) as [[later ref]|] eqn:Allocated.
+          -- apply <<hs, (later, (fc, lcs) :: ccs',
+               (VAL_ref ref :: drop arity vs0, es0), None), d>> => //.
+             apply reduce_focus_id => //=.
+             eapply r_label with (lh := LH_base (rev (drop arity vs0)) es0) => /=; infer_hole.
+             2: { instantiate (1 := v_to_e_list (rev (take arity vs0)) ++
+                    [::AI_basic (BI_struct_new default index)]).
+                  by rewrite !catA v_to_e_cat -rev_cat cat_take_drop -catA. }
+             by apply r_struct_new.
+          -- resolve_invalid_typing.
+             destruct (closed_frame_struct_agreement Hftype HSourceContext Hconjl0)
+               as [actual [id' [closed [Instance [Lookup [Names [Closed Runtime]]]]]]].
+             rewrite Struct in Runtime. injection Runtime as <- <-.
+             have Count := those_length Closed.
+             rewrite List.length_map in Count.
+             have InputCount := all2_size Hconjr.
+             rewrite -!length_is_size in InputCount.
+             have Arity : arity = length extr0.
+             { rewrite InputCount /arity /struct_new_inputs; destruct default => //.
+               by rewrite /struct_field_types List.length_map Count. }
+             have Accepted : closed_operands_typing s (rev (take arity vs0))
+                 (interpret_operand_results (tc_defined_types SourceContext)
+                   (struct_new_inputs default extr)).
+             { eapply field_operands_acceptance; first exact Hconjr.
+               eapply closed_operand_top_typing with (rest := drop arity vs0)
+                 (actual := ts3); try exact Htisub.
+               - exact (store_typing_canonical_registry _ Hstype).
+               - by rewrite -cat_app cat_take_drop.
+               - rewrite interpret_operand_results_length -Arity.
+                 rewrite !length_is_size size_takel; first reflexivity.
+                 by rewrite -length_is_size. }
+             rewrite Names in Accepted.
+             destruct (interp_struct_new_total Hstype Instance Lookup Hconjl1 Accepted)
+               as [later [ref Allocated']].
+             by rewrite Allocated in Allocated'.
+        * resolve_invalid_typing.
+          destruct (closed_frame_struct_agreement Hftype HSourceContext Hconjl0)
+            as [actual [id' [closed [Instance [Lookup [Names [Closed Runtime]]]]]]].
+          rewrite Struct in Runtime. injection Runtime as <- <-.
+          have Count := those_length Closed.
+          rewrite List.length_map in Count.
+          have InputCount := all2_size Hconjr.
+          rewrite -!length_is_size in InputCount.
+          have Arity : arity = length extr0.
+          { rewrite InputCount /arity /struct_new_inputs; destruct default => //.
+            by rewrite /struct_field_types List.length_map Count. }
+          have Bound := proj1 (closed_instr_size_bound _ _ _ _ _ Htisub).
+          rewrite interpret_operand_results_length lift_closed_result_length in Bound.
+          have ValuesLength := closed_values_length _ _ _ Hvstype.
+          rewrite length_is_size size_rev -length_is_size in ValuesLength.
+          simpl in ValuesLength.
+          move/negP: Enough. apply. apply/leP. rewrite Arity. lia.
+      + resolve_invalid_typing.
+        destruct (closed_frame_struct_agreement Hftype HSourceContext Hconjl0)
+          as [actual [id' [closed [Instance [Lookup [Names [Closed Runtime]]]]]]].
+        by rewrite Struct in Runtime.
 
     (* AI_trap *)
     - destruct ((vs0 == nil) && (es0 == nil)) eqn:Hscnil; move/andP in Hscnil.
@@ -2173,6 +2271,8 @@ the condition that all values should live in the operand stack. *)
     (* AI_ref_i31 *)
     - by apply RSC_invalid => /=; move => [??].
     (* AI_ref_null *)
+    - by apply RSC_invalid => /=; move => [??].
+    (* AI_ref_gc *)
     - by apply RSC_invalid => /=; move => [??].
   }
 Defined.

@@ -2,7 +2,7 @@
     and two-sided import matching. These are the shared option-A primitives;
     migration of stored descriptors and contextual administrative typing is
     separate and must not be replaced with context-free source-index checks. *)
-From Wasm Require Import typing instantiation_spec gc_types gc_type_context
+From Wasm Require Import typing properties instantiation_spec gc_types gc_type_context
   gc_type_context_properties gc_declaration_typing
   gc_declaration_typing_properties gc_runtime_type_properties gc_type_transport.
 From Stdlib Require Import List Bool NArith Lia.
@@ -93,17 +93,56 @@ Proof.
   now apply lower_closed_null_typed.
 Qed.
 
+Lemma gc_reference_not_i31 s names address nullable :
+  value_typing s names (VAL_ref (VAL_ref_gc address))
+    (T_ref (Ref_type nullable HT_i31)) = false.
+Proof.
+  unfold value_typing, closed_value_typing. simpl.
+  destruct (lookup_N (s_gc s) address) as [object|]; simpl; [|reflexivity].
+  unfold closed_heap_matchesb, defined_heap_kind.
+  destruct (expand_defined_type (s_types s) (gcinst_type object))
+    as [[final supers composite]|]; simpl; [|now rewrite !andb_false_r].
+  destruct composite; destruct nullable; simpl; now rewrite ?andb_false_r.
+Qed.
+
+Lemma gc_reference_not_func s address nullable :
+  store_typing s ->
+  closed_value_typing s (VAL_ref (VAL_ref_gc address))
+    (CV_ref nullable (CH_abstract HT_func)) = false.
+Proof.
+  intro Store.
+  destruct (lookup_N (s_gc s) address) as [object|] eqn:Object;
+    [|unfold closed_value_typing; simpl; now rewrite Object].
+  assert (Typed : gcinst_typing s object = true).
+  { destruct s. simpl in *.
+    destruct Store as [_ [_ [_ [_ [_ [_ [_ Objects]]]]]]].
+    exact (Forall_lookup Objects Object). }
+  unfold gcinst_typing in Typed.
+  destruct (expand_defined_type (s_types s) (gcinst_type object))
+    as [[final supers composite]|] eqn:Expanded; [|discriminate].
+  destruct composite; try discriminate.
+  unfold closed_value_typing. simpl. rewrite Object. simpl.
+  unfold closed_heap_matchesb, defined_heap_kind. rewrite Expanded. simpl.
+  destruct nullable; simpl; now rewrite ?andb_false_r.
+Qed.
+
 Theorem typeof_closed_value_extension s s' value actual :
   store_extension s s' ->
   typeof_closed_value s value = Some actual ->
   typeof_closed_value s' value = Some actual.
 Proof.
   intros Extension Principal.
-  destruct value as [n|v|[heap|address|address|payload]]; try exact Principal.
+  destruct value as [n|v|[heap|address|address|payload|address]]; try exact Principal.
   unfold typeof_closed_value, typeof_closed_ref in *.
+  {
   destruct (lookup_func_defined_type s address) as [id|] eqn:Identity; [|discriminate].
   rewrite (store_extension_native_function_identity _ _ _ _ Extension Identity).
   exact Principal.
+  }
+  unfold typeof_closed_value, typeof_closed_ref in *.
+  destruct (lookup_N (s_gc s) address) as [object|] eqn:Object; last discriminate.
+  destruct (store_extension_gc_identity Extension Object) as [later [Later Identity]].
+  rewrite Later. simpl. rewrite <- Identity. exact Principal.
 Qed.
 
 Lemma defined_matches_prefix base suffix a b :

@@ -10,6 +10,7 @@ From Wasm Require Import closed_source_translation.
 From Wasm Require Import closed_context_properties.
 From Wasm Require Import closed_bulk_properties.
 From Wasm Require Import closed_operand_properties.
+From Wasm Require Import gc_struct_properties.
 From mathcomp Require Import ssreflect ssrfun ssrnat ssrbool eqtype seq.
 From Stdlib Require Import Program.Equality ZArith Lia.
 
@@ -49,6 +50,21 @@ Proof.
   destruct (close_t_context C) as [closed|] eqn:Closed; last discriminate.
   move => Match. unfold closed_inst_match in Match; remove_bools_options.
   by rewrite -(close_context_names _ _ Closed).
+Qed.
+
+Lemma inst_match_source_metadata source C primitive :
+  inst_match source C ->
+  close_t_context primitive = Some C ->
+  tc_types primitive = tc_types source /\
+  tc_defined_types primitive = tc_defined_types source.
+Proof.
+  unfold inst_match.
+  destruct (close_t_context source) as [base|] eqn:Closed; last discriminate.
+  move => Match Primitive.
+  destruct (closing_context_metadata _ _ Closed) as [BaseTypes BaseNames].
+  destruct (closing_context_metadata _ _ Primitive) as [Types Names].
+  unfold closed_inst_match in Match. remove_bools_options.
+  split; congruence.
 Qed.
 
 Lemma inst_match_metadata source C :
@@ -504,9 +520,18 @@ Lemma typeof_ref_extension: forall s s' v t,
 Proof.
   move => s s' v t Hext Htype.
   destruct v; simpl in * => //=.
+  {
   remove_bools_options.
   eapply ext_func_typing_extension in Hoption; eauto.
   by rewrite Hoption.
+  }
+  destruct (lookup_N (s_gc s) n) as [object|] eqn:Object; last discriminate.
+  destruct (store_extension_gc_identity Hext Object) as [later [Later Identity]].
+  rewrite Later /= -Identity.
+  destruct (store_extension_type_groups Hext) as [suffix Prefix].
+  rewrite Prefix.
+  remove_bools_options.
+  by rewrite (defined_kind_prefix _ _ _ _ Hoption).
 Qed.
   
 Lemma value_typing_extension: forall s s' names v t,
@@ -1110,6 +1135,8 @@ Proof.
     apply ety_ref_null. by eapply closed_value_typing_store_extension; eauto.
   - move=> s C address t Typed s' HST1 HST2 Hext.
     apply ety_ref. by eapply closed_value_typing_store_extension; eauto.
+  - move=> s C address t Typed s' HST1 HST2 Hext.
+    apply ety_ref_gc. by eapply closed_value_typing_store_extension; eauto.
   (* Thread *)
   - move=> s f es rs ts C C' HFType HContext HType IHHType s' HST1 HST2 Hext.
     eapply closed_frame_typing_extension in HFType; eauto.
@@ -1331,6 +1358,47 @@ Proof.
   by exists t; eapply store_extension_datainst_typing; eauto.
 Qed.
 
+Lemma gcinst_typing_extension s s' object :
+  store_extension s s' ->
+  gcinst_typing s object ->
+  gcinst_typing s' object.
+Proof.
+  move => Extension Typed.
+  unfold gcinst_typing in *.
+  destruct (gc_type_context.expand_defined_type (s_types s) (gcinst_type object))
+    as [declaration|] eqn:Expanded; last discriminate.
+  rewrite (store_extension_declaration_expansion _ _ _ _ Extension Expanded).
+  destruct (subtype_composite declaration) as [func|fields|field]; try discriminate.
+  move/andP: Typed => [Mutabilities Values].
+  rewrite Mutabilities /=.
+  apply Forall2_all2.
+  eapply Forall2_all2_impl; last exact Values.
+  move => value expected Accepted.
+  by eapply closed_value_typing_store_extension; eauto.
+Qed.
+
+Lemma store_extension_gc_typing s s' :
+  store_typing s ->
+  store_extension s s' ->
+  List.Forall (fun object => gcinst_typing s' object = true) (s_gc s).
+Proof.
+  move => Store Extension.
+  destruct s. destruct Store as [_ [_ [_ [_ [_ [_ [_ Objects]]]]]]].
+  eapply List.Forall_impl; last exact Objects.
+  move => object Typed.
+  by eapply gcinst_typing_extension; eauto.
+Qed.
+
+Lemma gcinsts_extension s s' objects :
+  store_extension s s' ->
+  List.Forall (fun object => gcinst_typing s object = true) objects ->
+  List.Forall (fun object => gcinst_typing s' object = true) objects.
+Proof.
+  move => Extension Objects.
+  eapply List.Forall_impl; last exact Objects.
+  move => object Typed. by eapply gcinst_typing_extension; eauto.
+Qed.
+
 Ltac resolve_store_extension :=
   repeat lazymatch goal with
   | |- context [ gc_type_context.canonical_registry_prefixb ?x ?x ] =>
@@ -1347,6 +1415,8 @@ Ltac resolve_store_extension :=
       rewrite -> component_extension_same_refl with (f := elem_extension); last by apply elem_extension_refl
   | |- context [ component_extension data_extension ?x ?x ] =>
       rewrite -> component_extension_same_refl with (f := data_extension); last by apply data_extension_refl
+  | |- context [ component_extension gc_extension ?x ?x ] =>
+      rewrite component_extension_gc_same
     | _ => repeat rewrite andbT
     end; cbn.
 
@@ -1364,8 +1434,16 @@ Ltac resolve_store_typing :=
       by eapply store_extension_globals_typing; eauto
   | |- List.Forall (fun x => exists t, eleminst_typing ?s x = Some t) _ =>
       by eapply store_extension_elems_typing; eauto
+  | Objects : List.Forall (fun x => exists t, datainst_typing ?old x = Some t) ?datas /\ _
+    |- List.Forall (fun x => exists t, datainst_typing ?later x = Some t) ?datas =>
+      by eapply store_extension_datas_typing; [eauto|exact (proj1 Objects)]
   | |- List.Forall (fun x => exists t, datainst_typing ?s x = Some t) _ =>
       by eapply store_extension_datas_typing; eauto
+  | Objects : _ /\ List.Forall (fun object => gcinst_typing ?old object = true) ?objects
+    |- List.Forall (fun object => gcinst_typing ?later object = true) ?objects =>
+      by eapply gcinsts_extension; [eauto|exact (proj2 Objects)]
+  | |- List.Forall (fun object => gcinst_typing ?s object = true) _ =>
+      by eapply store_extension_gc_typing; eauto
     end.
 
 Lemma mutable_global_view_operand s names address source value actual :
@@ -2087,7 +2165,8 @@ Proof.
   destruct Hin as [-> | [m [Hneq Hnth']]] => //=.
   - exists tt.
     by unfold datainst_typing.
-  - eapply List.Forall_forall in Hdt; eauto.
+  - have Datas := proj1 Hdt.
+    eapply List.Forall_forall in Datas; eauto.
     by apply List.nth_error_In in Hnthsdata; eauto.
 Qed.
     
@@ -2153,8 +2232,26 @@ Proof.
     eapply IHHReduce in Hetype; eauto.
     unfold inst_match. rewrite Context.
     unfold closed_inst_match; simpl. by repeat rewrite eq_refl.
+  - by eapply interp_struct_new_extension; eauto.
 Qed.
     
+Lemma store_typing_gc_allocation s later object :
+  store_typing s ->
+  store_extension s later ->
+  later = upd_s_gc s (s_gc s ++ [::object]) ->
+  gcinst_typing later object ->
+  store_typing later.
+Proof.
+  move => Store Extension World Object.
+  subst later.
+  unfold store_typing in *; destruct s; simpl in *.
+  destruct Store as [Types [Functions [Tables [Memories [Globals [Elements [Data Objects]]]]]]].
+  resolve_store_typing.
+  apply List.Forall_app. split.
+  - by eapply gcinsts_extension; eauto.
+  - by constructor; [|constructor].
+Qed.
+
 Lemma store_typing_reduce: forall s f es s' f' es' C C' tf hs hs',
     reduce hs s f es hs' s' f' es' ->
     inst_typing s f.(f_inst) = Some C ->
@@ -2250,6 +2347,36 @@ Proof.
     eapply IHHReduce in Hetype; eauto.
     unfold inst_match. rewrite Context.
     unfold closed_inst_match; simpl. by repeat rewrite eq_refl.
+  - (* Struct allocation preserves old objects and types the new payload. *)
+    destruct (inst_match_source_metadata Hmatch HSourceContext) as [Types Names].
+    rewrite Types in Hconjl0.
+    destruct (inst_struct_type_agreement HIT Hconjl0)
+      as [id [closed [declaration [Resolved [Expanded [Kind [Closed Runtime]]]]]]].
+    have Count := those_length Closed. rewrite List.length_map in Count.
+    have Arity := interp_struct_new_arity Runtime H.
+    have Length :
+        length (lift_closed_result_type ts_values) =
+        length (interpret_operand_results (tc_defined_types SourceContext) extr0).
+    { rewrite lift_closed_result_length interpret_operand_results_length.
+      have Inputs := all2_size Hconjr.
+      rewrite -!length_is_size in Inputs. rewrite Inputs.
+      rewrite -(closed_values_length _ _ _ H2_values) Arity.
+      rewrite /struct_new_inputs. destruct default; first reflexivity.
+      by rewrite /struct_field_types List.length_map Count. }
+    destruct (closed_instr_compose_eq _ _ _ _ _ _ _ _ H1_values Htisub Length)
+      as [Principal Arguments].
+    have Accepted : closed_operands_typing s values
+        (interpret_operand_results (inst_defined_types (f_inst f))
+          (struct_new_inputs default extr)).
+    { rewrite -(inst_typing_defined_types HIT) -Names.
+      eapply field_operands_acceptance; first exact Hconjr.
+      eapply closed_operands_transport; [exact (store_typing_canonical_registry _ HST)|
+        exact Arguments|].
+      by rewrite -lift_values_typing. }
+    destruct (interp_struct_new_typed HST HIT Hconjl0 Hconjl1 Accepted H)
+      as [type [object [Identity [World [Ref [Object Result]]]]]].
+    eapply store_typing_gc_allocation; [exact HST| |exact World|exact Object].
+    by eapply interp_struct_new_extension; eauto.
 Qed.
     
 Lemma inst_typing_reduce: forall hs s f es hs' s' f' es' C C' tf,
@@ -2364,6 +2491,7 @@ Proof.
   - by repeat (destruct ves => //).
   - destruct (lfill_singleton_invert H x) as [[? Hlheq] [-> ->]] => //.
     by apply IHHreduce.
+  - by destruct ref.
 Qed.
 
 Lemma r_return_call_indirect_invert: forall hs s f v x y hs' s' f' a,
@@ -2380,8 +2508,9 @@ Proof.
   - by exists cl, i.
   - by repeat (destruct ves => //).
   - destruct (lfill_singleton_invert H x) as [[? Hlheq] [-> ->]] => //.
-    + destruct v as [v|v|v] => //=; by destruct v as [v|v|v|v] => //=.
+    + destruct v as [v|v|v] => //=; by destruct v as [v|v|v|v|v] => //=.
     + by apply IHHreduce.
+  - by destruct ref.
 Qed.
   
 (* Main preservation lemma *)
@@ -3026,6 +3155,47 @@ Proof.
     eapply ety_subtyping; last exact Hprincipal.
     change (e_typing s (upd_local_label_return base' tlocs lab ret)
       [::v_to_e (VAL_ref (cast_reference ref))] (Closed_ft nil [::CO_value concrete])).
+    by apply et_value_typing.
+  - (* A fresh struct reference has its allocated canonical declared type. *)
+    fold_closed_subtyping.
+    have Match := inst_match_updates tlocs lab ret Hclose1.
+    destruct (inst_match_source_metadata Match HSourceContext) as [Types Names].
+    rewrite Types in Hconjl0.
+    destruct (inst_struct_type_agreement HIT1 Hconjl0)
+      as [id [closed [declaration [Resolved [Expanded [Kind [Closed Runtime]]]]]]].
+    have Count := those_length Closed. rewrite List.length_map in Count.
+    have Arity := interp_struct_new_arity Runtime H.
+    have Length :
+        length (lift_closed_result_type ts_values) =
+        length (interpret_operand_results (tc_defined_types SourceContext) extr0).
+    { rewrite lift_closed_result_length interpret_operand_results_length.
+      have Inputs := all2_size Hconjr.
+      rewrite -!length_is_size in Inputs. rewrite Inputs.
+      rewrite -(closed_values_length _ _ _ H2_values) Arity.
+      rewrite /struct_new_inputs. destruct default; first reflexivity.
+      by rewrite /struct_field_types List.length_map Count. }
+    destruct (closed_instr_compose_eq _ _ _ _ _ _ _ _ H1_values Htisub Length)
+      as [Principal Arguments].
+    have Accepted : closed_operands_typing s values
+        (interpret_operand_results (inst_defined_types (f_inst f))
+          (struct_new_inputs default extr)).
+    { rewrite -(inst_typing_defined_types HIT1) -Names.
+      eapply field_operands_acceptance; first exact Hconjr.
+      eapply closed_operands_transport; [exact (store_typing_canonical_registry _ HST1)|
+        exact Arguments|].
+      by rewrite -lift_values_typing. }
+    destruct (interp_struct_new_typed HST1 HIT1 Hconjl0 Hconjl1 Accepted H)
+      as [type [object [Identity [World [Ref [Object Result]]]]]].
+    rewrite Names (inst_typing_defined_types HIT1) in Principal.
+    cbn [interpret_operand_results List.map] in Principal.
+    rewrite (resolved_reference_operand false Identity) in Principal.
+    have Extension := interp_struct_new_extension H.
+    destruct (store_extension_type_groups Extension) as [suffix Prefix].
+    eapply ety_subtyping.
+    2: { rewrite Prefix. apply closed_instr_subtyping_prefix. exact Principal. }
+    change (e_typing later (upd_local_label_return base' tlocs lab ret)
+      [::v_to_e (VAL_ref ref)] (Closed_ft nil
+        [::CO_value (CV_ref false (CH_defined (CT_def type)))])).
     by apply et_value_typing.
 Qed.
 

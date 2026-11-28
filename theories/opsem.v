@@ -748,6 +748,11 @@ Inductive reduce : host_state -> store_record -> frame -> list administrative_in
         hs s f [:: $VN (VAL_int32 (Wasm_int.int_of_Z i32m
           (if source_value_typing s f.(f_inst) (VAL_ref (cast_reference ref)) (T_ref target)
            then 1%Z else 0%Z)))]
+  | r_struct_new : forall hs s f default index values later ref,
+      interp_struct_new s f.(f_inst) default index values = Some (later, ref) ->
+      reduce hs s f
+        (v_to_e_list values ++ [::AI_basic (BI_struct_new default index)])
+        hs later f [::$V (VAL_ref ref)]
   .
 
 Definition reduce_tuple hs_s_f_es hs'_s'_f'_es' : Prop :=
