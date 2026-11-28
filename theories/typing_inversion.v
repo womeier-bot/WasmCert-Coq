@@ -91,7 +91,15 @@ Definition be_principal_typing (C: t_context) (be: basic_instruction) (tf: instr
         (Tf [::T_ref (Ref_type nullable HT_i31)] [::T_num T_i32])
   | BI_ref_as_non_null =>
       exists t, tf = (Tf [::t] [::non_nullable_type t]) /\ is_ref_t t
-  | BI_call_ref _ | BI_return_call_ref _ => False
+  | BI_call_ref x =>
+      exists inputs outputs,
+        tf = Tf (inputs ++ [::T_ref (Ref_type true (HT_type x))]) outputs /\
+        lookup_function_type C.(tc_types) x = Some (Tf inputs outputs)
+  | BI_return_call_ref x =>
+      exists inputs outputs before after returns,
+        tf = Tf (before ++ inputs ++ [::T_ref (Ref_type true (HT_type x))]) after /\
+        lookup_function_type C.(tc_types) x = Some (Tf inputs outputs) /\
+        C.(tc_return) = Some returns /\ outputs <ts: returns
   | BI_br_on_non_null x =>
       exists ts t,
         tf = Tf (ts ++ [::nullable_type t]) ts /\

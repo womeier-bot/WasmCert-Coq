@@ -200,10 +200,20 @@ Fixpoint check_single (C : t_context) (ct : option checker_type) (be : basic_ins
           type_update ts [::T_num T_i32] [::T_ref (Ref_type false HT_i31)]
       | BI_i31_get _ => type_update_i31_get ts
       | BI_ref_as_non_null => type_update_ref_as_non_null ts
-      (* Parsing and dispatch are available, but accepting these instructions
-         requires closed indexed function reference typing. Never substitute
-         abstract funcref validation or a dynamic signature-checking trap. *)
-      | BI_call_ref _ | BI_return_call_ref _ => None
+      | BI_call_ref x =>
+          match lookup_function_type C.(tc_types) x with
+          | Some (Tf inputs outputs) =>
+              type_update ts (T_ref (Ref_type true (HT_type x)) :: inputs) outputs
+          | None => None
+          end
+      | BI_return_call_ref x =>
+          match lookup_function_type C.(tc_types) x, C.(tc_return) with
+          | Some (Tf inputs outputs), Some returns =>
+              if outputs <ts: returns then
+                type_update_top ts (T_ref (Ref_type true (HT_type x)) :: inputs) nil
+              else None
+          | _, _ => None
+          end
       | BI_br_on_non_null x =>
           match lookup_N C.(tc_labels) x with
           | Some label_types =>

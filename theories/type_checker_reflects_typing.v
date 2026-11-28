@@ -682,6 +682,8 @@ Proof.
     by unfold type_update_top in Htc; simplify_tc_goal.
   - unfold type_update_ref_as_non_null in Htc.
     destruct ct as [[|t c_ts] unr]; destruct unr; simplify_tc_goal.
+  - destruct f; by eapply type_update_reachable; eauto.
+  - destruct f; by unfold type_update_top in Htc; simplify_tc_goal.
   - unfold type_update_i31_get in Htc.
     destruct ct as [[|t c_ts] unr]; destruct unr; simplify_tc_goal.
 Qed.
@@ -1680,6 +1682,30 @@ Proof.
         (t1s := r) (t2s := rev tm0) (returns := l0); eauto.
       by eauto.
     + by eapply type_update_ref_as_non_null_bet; eauto.
+    + destruct f.
+      apply lookup_function_type_reverse_inv in Hoption as [signature [Lookup Reverse]].
+      destruct signature; simpl in Reverse; inversion Reverse; subst; clear Reverse.
+      eapply type_update_agree_subtyping in Hupdate; eauto.
+      destruct Hupdate as [tn [Agreement Subtype]].
+      rewrite rev_cons revK -cats1 revK in Subtype.
+      exists tn; split => //.
+      eapply bet_subtyping; last exact Subtype.
+      by eapply bet_call_ref; eauto.
+    + destruct f as [inputs outputs].
+      destruct (tc_return C) as [returns|] eqn:Return; last discriminate.
+      simpl in Hupdate.
+      destruct (outputs <ts: rev returns) eqn:Covariance; last discriminate.
+      apply lookup_function_type_reverse_inv in Hoption as [signature [Lookup Reverse]].
+      destruct signature as [source_inputs source_outputs].
+      simpl in Reverse. inversion Reverse; subst inputs outputs; clear Reverse.
+      eapply type_update_top_agree_subtyping in Hupdate; eauto.
+      destruct Hupdate as [tn [before [after [Agreement Subtype]]]].
+      rewrite rev_cons revK -cats1 in Subtype.
+      have Covariant : source_outputs <ts: returns.
+      { apply values_subtyping_rev in Covariance. by rewrite !revK in Covariance. }
+      exists tn; split => //.
+      eapply bet_subtyping; last exact Subtype.
+      by eapply bet_return_call_ref; eauto.
     + destruct l0 as [|t labels] => //=.
       simpl in *.
       apply nth_error_map in Hoption as [source_labels [Hnth Hrev]].

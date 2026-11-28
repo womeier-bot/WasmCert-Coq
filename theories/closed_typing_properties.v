@@ -1374,6 +1374,25 @@ Proof.
   apply andb_true_iff. split; assumption.
 Qed.
 
+Lemma closed_function_operand_view s address expected inputs outputs :
+  store_typing s ->
+  closed_value_typing s (VAL_ref (VAL_ref_func address))
+    (CV_ref true (CH_defined (CT_def expected))) ->
+  gc_type_context.expand_function_type s.(s_types) expected =
+    Some (Closed_ft inputs outputs) ->
+  closed_function_view s address (Closed_ft inputs outputs).
+Proof.
+  intros Store Operand Expected.
+  destruct (closed_function_operand_inversion _ _ _ Operand)
+    as [actual [Identity Matches]].
+  destruct (defined_function_matches_variance _ _ _ _ _
+    (store_typing_canonical_registry _ Store) Matches Expected)
+    as [actual_inputs [actual_outputs [Expanded [Arguments Results]]]].
+  unfold closed_function_view.
+  rewrite Identity, Expanded. simpl.
+  apply andb_true_iff. split; assumption.
+Qed.
+
 Lemma closed_function_view_arities s address fi args results actual_args actual_results :
   store_typing s ->
   lookup_N s.(s_funcs) address = Some fi ->

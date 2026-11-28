@@ -11,6 +11,7 @@ From Wasm Require Import closed_source_translation.
 From Wasm Require Import closed_context_properties.
 From Wasm Require Import closed_bulk_properties.
 From Wasm Require Import closed_operand_properties.
+From Wasm Require Import function_reference_call_properties.
 From mathcomp Require Import ssreflect ssrfun ssrnat ssrbool eqtype seq.
 From Stdlib Require Import Program.Equality ZArith Lia.
 
@@ -3139,6 +3140,67 @@ Proof.
     + exact (proj1 HST2).
     + rewrite Prefix. by apply closed_results_subtyping_prefix.
     + by rewrite length_is_size.
+  - (* A reference call dispatches using its statically closed function operand. *)
+    destruct (caller_function_reference_type _ _ _ _ _ _ _ _ _ _ _
+      HIT1 Hclose1 HSourceContext Hconjr)
+      as [id [inputs [outputs [Reference [Signature Expanded]]]]].
+    have Interpreted := interpret_closed_signature _ _ _ Signature.
+    cbn [interpret_instr_type lift_closed_function_type] in Interpreted.
+    injection Interpreted as Inputs Outputs.
+    fold_closed_subtyping.
+    unfold interpret_operand_results in Htisub.
+    rewrite List.map_app /= in Htisub.
+    have Operand := close_concrete_operand _ _ _ Reference.
+    have ValueType : interpret_operand_type (tc_defined_types SourceContext)
+        (T_ref (Ref_type true (HT_type x))) =
+        CO_value (CV_ref true (CH_defined (CT_def id))).
+    { by rewrite /interpret_operand_type Operand. }
+    rewrite ValueType in Htisub.
+    have Value : closed_value_typing s (VAL_ref (VAL_ref_func a))
+        (CV_ref true (CH_defined (CT_def id))).
+    { eapply reference_call_operand_typing; eauto. }
+    have View := closed_function_operand_view _ _ _ _ _ HST1 Value Expanded.
+    have Principal := closed_instr_compose_suffix _ _ _ _ _ _ _ _ _
+      Htisub0 Htisub (Logic.eq_refl _).
+    unfold interpret_operand_results in Inputs, Outputs.
+    rewrite List.app_nil_r Inputs Outputs in Principal.
+    eapply ety_subtyping; last exact Principal.
+    by apply ety_invoke with (tf := Closed_ft inputs outputs).
+  - (* Tail reference calls use the same operand identity, with result covariance. *)
+    destruct (caller_function_reference_type _ _ _ _ _ _ _ _ _ _ _
+      HIT1 Hclose1 HSourceContext Hconjl0)
+      as [id [inputs [outputs [Reference [Signature Expanded]]]]].
+    have Interpreted := interpret_closed_signature _ _ _ Signature.
+    cbn [interpret_instr_type lift_closed_function_type] in Interpreted.
+    injection Interpreted as Inputs Outputs.
+    fold_closed_subtyping.
+    unfold interpret_operand_results in Htisub.
+    rewrite !List.map_app List.app_assoc /= in Htisub.
+    have Operand := close_concrete_operand _ _ _ Reference.
+    have ValueType : interpret_operand_type (tc_defined_types SourceContext)
+        (T_ref (Ref_type true (HT_type x))) =
+        CO_value (CV_ref true (CH_defined (CT_def id))).
+    { by rewrite /interpret_operand_type Operand. }
+    rewrite ValueType in Htisub.
+    have Value : closed_value_typing s (VAL_ref (VAL_ref_func a))
+        (CV_ref true (CH_defined (CT_def id))).
+    { eapply reference_call_operand_typing; eauto. }
+    have View := closed_function_operand_view _ _ _ _ _ HST1 Value Expanded.
+    have Principal := closed_instr_compose_suffix _ _ _ _ _ _ _ _ _
+      Htisub0 Htisub (Logic.eq_refl _).
+    rewrite List.app_nil_r in Principal.
+    unfold interpret_operand_results in Inputs, Outputs.
+    rewrite Inputs in Principal.
+    eapply ety_subtyping; last exact Principal.
+    eapply ety_return_invoke with (ts1 := inputs) (ts2 := outputs).
+    + exact View.
+    + have Return := closing_context_return_values _ _ HSourceContext.
+      rewrite Hconjl1 /= in Return. exact Return.
+    + rewrite -Outputs.
+      change (closed_stack_results_subtyping (s_types s)
+        (interpret_operand_results (tc_defined_types SourceContext) extr0)
+        (interpret_operand_results (tc_defined_types SourceContext) extr3)).
+      by apply interpret_results_subtyping.
 Qed.
 
 Theorem t_preservation: forall s f es s' f' es' ts hs hs',

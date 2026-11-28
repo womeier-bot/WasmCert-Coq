@@ -513,6 +513,16 @@ Inductive be_typing : t_context -> seq basic_instruction -> instr_type -> Prop :
 | bet_i31_get : forall C signed nullable,
   be_typing C [::BI_i31_get signed]
     (Tf [::T_ref (Ref_type nullable HT_i31)] [::T_num T_i32])
+| bet_call_ref : forall C x inputs outputs,
+  lookup_function_type C.(tc_types) x = Some (Tf inputs outputs) ->
+  be_typing C [::BI_call_ref x]
+    (Tf (inputs ++ [::T_ref (Ref_type true (HT_type x))]) outputs)
+| bet_return_call_ref : forall C x inputs outputs before after returns,
+  lookup_function_type C.(tc_types) x = Some (Tf inputs outputs) ->
+  C.(tc_return) = Some returns ->
+  outputs <ts: returns ->
+  be_typing C [::BI_return_call_ref x]
+    (Tf (before ++ inputs ++ [::T_ref (Ref_type true (HT_type x))]) after)
 .
 
 Definition expr_typing (C: t_context) (bes: list basic_instruction) (ts: result_type) : Prop :=
