@@ -1,6 +1,7 @@
 (** Correctness of the terminating extended-constant evaluator. *)
 From mathcomp Require Import ssreflect ssrbool ssrnat eqtype seq.
 From Wasm Require Import instantiation_func type_checker_reflects_typing type_preservation.
+From Wasm Require Import initializer_progress constant_evaluation gc_struct_properties.
 From Wasm Require Import closed_initializer_properties closed_typing_properties
   closed_context_properties closed_source_translation closed_operand_properties
   gc_closed_runtime_properties gc_runtime_type_properties gc_declaration_typing_properties
@@ -166,18 +167,24 @@ Proof.
     by apply IHHred2.
 Qed.
 
-Lemma extended_const_exprs_admin c es :
-  extended_const_exprs c es -> all const_admin (to_e_list es).
+(* This corollary is deliberately restricted to the actual nonallocating
+   domain. The full initializer is handled by initializer_expression_complete,
+   with its returned store, heap typing and store extension. *)
+Lemma pure_const_exprs_admin c es :
+  extended_const_exprs c es ->
+  all nonallocating_instruction es ->
+  all const_admin (to_e_list es).
 Proof.
   induction es as [|e es IH] => //=.
-  move/andP => [He Hes].
-  rewrite IH // andbT.
+  move/andP => [He Hes] /andP [Pure Pures].
+  rewrite (IH Hes Pures) andbT.
   by destruct e.
 Qed.
 
-Theorem extended_init_value_typing C closed hs s f bes v t :
+Theorem pure_init_value_typing C closed hs s f bes v t :
   reduce_trans (hs, s, f, to_e_list bes) (hs, s, f, [::v_to_e v]) ->
   extended_const_exprs C bes ->
+  all nonallocating_instruction bes ->
   be_typing C bes (Tf nil [::t]) ->
   canonical_registry_valid s.(s_types) ->
   registered_function_references s ->
@@ -190,8 +197,8 @@ Theorem extended_init_value_typing C closed hs s f bes v t :
       value_typing s f.(f_inst).(inst_defined_types) v gt.(tg_t)) ->
   value_typing s f.(f_inst).(inst_defined_types) v t.
 Proof.
-  move => Hred Hconst Hbet Registry Registered Context Names Hfunc Hglob.
-  apply extended_const_exprs_admin in Hconst.
+  move => Hred Hconst Hpure Hbet Registry Registered Context Names Hfunc Hglob.
+  have Hcode := pure_const_exprs_admin C bes Hconst Hpure.
   have Entry := source_structural_entry s C closed _ _ Hbet Context.
   have ClosedNames : tc_defined_types closed = inst_defined_types (f_inst f).
   { by rewrite (close_context_names _ _ Context). }
@@ -206,7 +213,7 @@ Proof.
     destruct (close_global_type_agreement _ _ _ Closed) as [_ ValueClosed].
     unfold value_typing in Value. rewrite -Names ValueClosed in Value.
     exact Value. }
-  specialize (const_admin_trans_preservation _ _ Hred closed _ Hconst Entry
+  specialize (const_admin_trans_preservation _ _ Hred closed _ Hcode Entry
     Registered ClosedNames Hfunc Globals)
     as [_ [_ [_ [_ Htype]]]].
   destruct (Value_typing_inversion Htype) as [actual [Subtype Value]].
@@ -226,9 +233,9 @@ Proof.
   rewrite /extended_global_type_checker /extended_global_typing.
   apply (iffP andP).
   - move => [Hconst Htype]; split => //.
-    by apply/b_e_type_checker_reflects_typing.
+    by apply initializer_type_checker_correct.
   - move => [Hconst Htype]; split => //.
-    by apply/b_e_type_checker_reflects_typing.
+    by apply initializer_type_checker_correct.
 Qed.
 
 Theorem extended_globals_type_checker_reflects c gs :
@@ -278,7 +285,8 @@ Proof.
     move: Tail. by rewrite /const_context_add_global /const_context_add_globals /= -catA.
 Qed.
 
-Lemma global_init_values_typing C closed closed_globals hs s f gs vs :
+Lemma pure_global_init_values_typing C closed closed_globals hs s f gs vs :
+  List.Forall (fun g => all nonallocating_instruction g.(modglob_init)) gs ->
   extended_globals_typing C gs ->
   List.Forall2 (fun g v =>
     reduce_trans (hs, s, f, to_e_list g.(modglob_init))
@@ -300,7 +308,7 @@ Lemma global_init_values_typing C closed closed_globals hs s f gs vs :
   List.Forall2 (fun g v =>
     value_typing s f.(f_inst).(inst_defined_types) v g.(modglob_type).(tg_t)) gs vs.
 Proof.
-  move => Hprefix Hreduce Registry Registered Context Names ClosedGlobals Hfunc Himport Hdefined.
+  move => Pure Hprefix Hreduce Registry Registered Context Names ClosedGlobals Hfunc Himport Hdefined.
   specialize (List.Forall2_length Hreduce) as Hlen.
   apply Forall2_spec => //.
   move => n.
@@ -309,7 +317,8 @@ Proof.
   have PrefixTyping := extended_globals_typing_prefix _ _ _ _ Hprefix Hnthg.
   set Cn := const_context_add_globals C (map modglob_type (take n gs)).
   change (extended_global_typing Cn g) in PrefixTyping.
-  destruct PrefixTyping as [Hconst Hbet].
+   destruct PrefixTyping as [Hconst Hbet].
+   destruct Hbet as [actual [Hbet Matching]].
   have Hglobals : tc_globals Cn = tc_globals C ++ map modglob_type (take n gs).
   { reflexivity. }
   have PrefixClosed : those (List.map (close_global_type (tc_defined_types C))
@@ -319,7 +328,11 @@ Proof.
   have PrefixContext := close_initializer_globals Context PrefixClosed.
   specialize (Forall2_lookup Hreduce Hnthg) as [v0 [Hnthv0 Hred]].
   rewrite Hnthv in Hnthv0; injection Hnthv0 as <-.
-  eapply extended_init_value_typing; try eassumption.
+   have PureExpression : all nonallocating_instruction (modglob_init g).
+   { apply List.Forall_forall with (x := g) in Pure; first exact Pure.
+     by eapply List.nth_error_In; eauto. }
+   eapply field_operand_acceptance; first exact Matching.
+   eapply pure_init_value_typing; try eassumption.
   move => idx w gt Hget Hlookup.
   rewrite Hglobals in Hlookup.
   unfold lookup_N in Hlookup.
@@ -639,17 +652,19 @@ Proof.
   move: s f s' f' vs.
   induction gs as [|g gs IH]; move => s f s' f' vs; cbn [interp_global_chain].
   - move => Equal. inversion Equal; subst. by split.
-  - destruct (interp_get_const s f (modglob_init g)) as [v|] eqn:Heval => //.
+  - destruct (interp_init_expr s f (modglob_init g)) as [[s_eval v]|] eqn:Heval => //.
+    destruct (interp_init_expr_heap_growth _ _ _ _ _ Heval) as [objects ->].
     destruct (close_global_type (inst_defined_types (f_inst f)) (modglob_type g))
       as [closed|] eqn:Closed => //.
-    destruct (closed_value_typing s v (tg_t closed)) eqn:Accepted => //.
+    destruct (closed_value_typing (upd_s_gc s (s_gc s ++ objects)) v (tg_t closed)) eqn:Accepted => //.
     cbn [alloc_glob].
     destruct (interp_global_chain _ _ gs) as [[[s2 f2] ws]|] eqn:Hchain => //.
     move => Equal. inversion Equal; subst.
     exact (IH _ _ _ _ _ Hchain).
 Qed.
 
-Theorem interp_global_chain_results s f gs s' f' vs :
+Theorem pure_global_chain_results s f gs s' f' vs :
+  List.Forall (fun g => all nonallocating_instruction g.(modglob_init)) gs ->
   interp_global_chain s f gs = Some (s', f', vs) ->
   f'.(f_inst).(inst_funcs) = f.(f_inst).(inst_funcs) /\
   (forall i v, sglob_val s f.(f_inst) i = Some v ->
@@ -657,10 +672,13 @@ Theorem interp_global_chain_results s f gs s' f' vs :
   List.Forall2 (fun g v => interp_get_const s' f' g.(modglob_init) = Some v) gs vs.
 Proof.
   move: s f s' f' vs.
-  induction gs as [|g gs IH]; move => s f s' f' vs; cbn [interp_global_chain].
+  induction gs as [|g gs IH]; move => s f s' f' vs Pure; cbn [interp_global_chain].
   - move => [<- <- <-].
     repeat split => //; constructor.
-   - destruct (interp_get_const s f (modglob_init g)) as [v|] eqn:Heval => //.
+   - inversion Pure as [|? ? Head Tail]; subst.
+     rewrite (interp_init_expr_nonallocating s f Head).
+     destruct (interp_get_const s f (modglob_init g)) as [v|] eqn:Heval => //.
+     cbn [option_map].
      destruct (close_global_type (inst_defined_types (f_inst f)) (modglob_type g))
        as [closed|] eqn:Closed => //.
      destruct (closed_value_typing s v (tg_t closed)) eqn:Accepted => //.
@@ -669,7 +687,7 @@ Proof.
      move => [<- <- <-].
      destruct (interp_global_chain_type_world _ _ _ _ _ _ Hchain)
        as [Htypes Hnames].
-    specialize (IH _ _ _ _ _ Hchain) as [Hfunc [Hglob Hresults]].
+     specialize (IH _ _ _ _ _ Tail Hchain) as [Hfunc [Hglob Hresults]].
     assert (forall i w, sglob_val s f.(f_inst) i = Some w ->
       sglob_val s2 f2.(f_inst) i = Some w) as Hglob'.
     { move => i w Hget.
@@ -696,10 +714,11 @@ Proof.
   induction gs as [|g gs IH]; move => s f s' f' vs; cbn [interp_global_chain].
   - move => [<- <- <-].
     exists nil. by rewrite /= !cats0.
-  - destruct (interp_get_const s f (modglob_init g)) as [v|] eqn:Heval => //.
+  - destruct (interp_init_expr s f (modglob_init g)) as [[s_eval v]|] eqn:Heval => //.
+    destruct (interp_init_expr_heap_growth _ _ _ _ _ Heval) as [objects ->].
     destruct (close_global_type (inst_defined_types (f_inst f)) (modglob_type g))
       as [closed|] eqn:Closed => //.
-    destruct (closed_value_typing s v (tg_t closed)) eqn:Accepted => //.
+    destruct (closed_value_typing (upd_s_gc s (s_gc s ++ objects)) v (tg_t closed)) eqn:Accepted => //.
     cbn [alloc_glob].
     destruct (interp_global_chain _ _ gs) as [[[s2 f2] ws]|] eqn:Hchain => //.
     move => [<- <- <-].
@@ -784,20 +803,7 @@ Theorem interp_global_chain_sound hs s f gs s' f' vs :
   interp_global_chain s f gs = Some (s', f', vs) ->
   global_init_chain hs s f gs s' f' vs.
 Proof.
-  move: s f s' f' vs.
-  induction gs as [|g gs IH]; move => s f s' f' vs; cbn [interp_global_chain].
-  - move => [<- <- <-].
-    constructor.
-  - destruct (interp_get_const s f (modglob_init g)) as [v|] eqn:Heval => //.
-    destruct (close_global_type (inst_defined_types (f_inst f)) (modglob_type g))
-      as [closed|] eqn:Closed => //.
-    destruct (closed_value_typing s v (tg_t closed)) eqn:Accepted => //.
-    destruct (alloc_glob s (closed, v)) as [s1 addr] eqn:Halloc.
-    destruct (interp_global_chain s1 (const_frame_add_global f addr (modglob_type g)) gs)
-      as [[[s2 f2] ws]|] eqn:Hchain => //.
-    move => [<- <- <-].
-    eapply global_init_chain_cons; eauto.
-    by apply interp_get_const_sound.
+  exact (constant_evaluation.init_global_chain_sound hs s f gs s' f' vs).
 Qed.
 
 Lemma interp_global_chain_length s f gs s' f' vs :
@@ -807,11 +813,11 @@ Proof.
   move: s f s' f' vs.
   induction gs as [|g gs IH]; move => s f s' f' vs; cbn [interp_global_chain].
   - move => H; by inversion H.
-  - destruct (interp_get_const s f (modglob_init g)) as [v|] => //.
+  - destruct (interp_init_expr s f (modglob_init g)) as [[s_eval v]|] => //.
     destruct (close_global_type (inst_defined_types (f_inst f)) (modglob_type g))
       as [closed|] => //.
-    destruct (closed_value_typing s v (tg_t closed)) => //.
-    destruct (alloc_glob s (closed, v)) as [s1 addr].
+    destruct (closed_value_typing s_eval v (tg_t closed)) => //.
+    destruct (alloc_glob s_eval (closed, v)) as [s1 addr].
     destruct (interp_global_chain s1 (const_frame_add_global f addr (modglob_type g)) gs)
       as [[[s2 f2] ws]|] eqn:Hchain => //.
     move => H; injection H as _ _ <- => /=.

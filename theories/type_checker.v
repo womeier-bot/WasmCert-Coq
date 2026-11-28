@@ -681,3 +681,10 @@ Qed.
 Definition b_e_type_checker (C : t_context) (es : list basic_instruction) (tf : function_type) : bool :=
   let: (Tf tn tm) := tf in
   b_e_type_checker_aux (context_reverse C) es (Tf (rev tn) (rev tm)).
+
+Definition initializer_type_checker C instructions expected : bool :=
+  b_e_type_checker C instructions (Tf nil [::expected]) ||
+  match check (context_reverse C) instructions (Some <<nil, false>>) with
+  | Some <<[::actual], _>> => field_operand_matches actual expected
+  | _ => false
+  end.

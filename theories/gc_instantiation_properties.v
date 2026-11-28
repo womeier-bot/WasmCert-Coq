@@ -50,7 +50,9 @@ Theorem instantiate_canonical_types s m imports s' f expressions :
 Proof.
   unfold instantiate.
   intros [impts [actual [expts [hs [inst [globals [elements [expected
-    [Typed [Imports [ClosedImports [Matches [Allocated [Globals [Elements [Frame Expr]]]]]]]]]]]]]]]].
+    [registry [typeids [source [allocated [addresses [s_globals [f_globals [s_elements
+      [Typed [Imports [Closing [Identity [Source [ClosedImports [Matches
+        [Preview [Globals [Elements [Allocated [Frame Expr]]]]]]]]]]]]]]]]]]]]]]]]]]]].
   subst f.
   apply alloc_module_closed_types in Allocated.
   apply close_and_validate_type_groups_sound in Allocated.

@@ -2012,4 +2012,42 @@ Proof.
        rewrite Update. by unfold c_types_agree; simplify_tc_goal.
 Qed.
       
+Theorem initializer_type_checker_correct C instructions expected :
+  initializer_type_checker C instructions expected = true <->
+  initializer_typing C instructions expected.
+Proof.
+  split.
+  - rewrite /initializer_type_checker => /orP [Checked|Checked].
+    + exists expected. split; first by apply/b_e_type_checker_reflects_typing.
+      exact (field_operand_matches_refl _).
+    + destruct (check (context_reverse C) instructions (Some <<nil, false>>))
+        as [[stack unr]|] eqn:Run; last discriminate.
+      destruct stack as [|actual [|extra rest]]; try discriminate.
+      exists actual. split; last exact Checked.
+      apply/b_e_type_checker_reflects_typing.
+      unfold b_e_type_checker, b_e_type_checker_aux.
+      change (match check (context_reverse C) instructions (Some <<nil, false>>) with
+        | Some result => c_types_agree result [::actual] | None => false end).
+      rewrite Run /c_types_agree. destruct unr; simpl;
+        by rewrite /values_subtyping /= /value_subtyping eq_refl.
+  - move => [actual [Typed Matching]].
+    have Checked : b_e_type_checker C instructions (Tf nil [::actual]).
+    { by apply/b_e_type_checker_reflects_typing. }
+    unfold b_e_type_checker, b_e_type_checker_aux in Checked.
+    change (is_true (match check (context_reverse C) instructions (Some <<nil, false>>) with
+      | Some result => c_types_agree result [::actual] | None => false end)) in Checked.
+    unfold initializer_type_checker, b_e_type_checker, b_e_type_checker_aux.
+    change (is_true ((match check (context_reverse C) instructions (Some <<nil, false>>) with
+      | Some result => c_types_agree result [::expected] | None => false end) ||
+      match check (context_reverse C) instructions (Some <<nil, false>>) with
+      | Some <<[::produced], _>> => field_operand_matches produced expected
+      | _ => false end)).
+    destruct (check (context_reverse C) instructions (Some <<nil, false>>))
+      as [[stack unr]|]; last discriminate.
+    destruct stack as [|produced [|extra rest]]; destruct unr;
+      unfold c_types_agree, values_subtyping in *; simpl in *;
+      rewrite ?andbF ?andbT in Checked; try discriminate; try reflexivity.
+    all: apply/orP; right; by eapply field_operand_matches_subtyping; eauto.
+Qed.
+
 End Host.

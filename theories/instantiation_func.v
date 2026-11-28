@@ -105,11 +105,11 @@ Definition module_mem_type_checker (C: t_context) mm := memtype_valid mm.(modmem
 Definition module_global_type_checker (c : t_context) (mg : module_global) : bool :=
   let '{| modglob_type := tg; modglob_init := es |} := mg in
   const_exprs c es &&
-  type_checker.b_e_type_checker c es (Tf nil [::tg.(tg_t)]).
+  type_checker.initializer_type_checker c es tg.(tg_t).
 
 Definition extended_global_type_checker (c : t_context) (g : module_global) : bool :=
   extended_const_exprs c g.(modglob_init) &&
-  type_checker.b_e_type_checker c g.(modglob_init) (Tf nil [::g.(modglob_type).(tg_t)]).
+  type_checker.initializer_type_checker c g.(modglob_init) g.(modglob_type).(tg_t).
 
 Fixpoint extended_globals_type_checker (c : t_context) (gs : list module_global) : bool :=
   match gs with
@@ -136,7 +136,7 @@ Definition module_elem_mode_checker (c: t_context) (emode: module_elemmode) (ref
 Definition module_elem_type_checker (c : t_context) (e : module_element) : bool :=
   let '{| modelem_type := t; modelem_init := e_inits; modelem_mode := emode |} := e in
   all (const_exprs c) e_inits &&
-  all (fun es => type_checker.b_e_type_checker c es (Tf nil [::T_ref t])) e_inits &&
+  all (fun es => type_checker.initializer_type_checker c es (T_ref t)) e_inits &&
   module_elem_mode_checker c emode t.  
 
 Definition module_data_mode_checker (C: t_context) (dmode: module_datamode): bool :=
@@ -329,6 +329,53 @@ Definition interp_get_i32 (s : store_record) (f: frame) (b_es : list basic_instr
   | _ => None
   end.
 
+(* The pure evaluator above deliberately keeps its unchanged-store contract.
+   This is the store-returning evaluator used by actual initialization below.
+   Stack head is the most recently produced value. *)
+Definition interp_init_step (s : store_record) (f : frame)
+    (instruction : basic_instruction) (stack : list value) :
+    option (store_record * list value) :=
+  match instruction with
+  | BI_struct_new default index =>
+      match resolve_struct_type s f.(f_inst) index with
+      | Some (_, fields) =>
+          let arity := if default then 0%nat else length fields in
+          if arity <= length stack then
+            match interp_struct_new s f.(f_inst) default index (rev (take arity stack)) with
+            | Some (later, ref) => Some (later, VAL_ref ref :: drop arity stack)
+            | None => None
+            end
+          else None
+      | None => None
+      end
+  | _ => option_map (fun values => (s, values))
+      (interp_const_step s f instruction stack)
+  end.
+
+Fixpoint interp_init_stack (s : store_record) (f : frame)
+    (instructions : list basic_instruction) (stack : list value) :
+    option (store_record * list value) :=
+  match instructions with
+  | nil => Some (s, stack)
+  | instruction :: rest =>
+      match interp_init_step s f instruction stack with
+      | Some (later, values) => interp_init_stack later f rest values
+      | None => None
+      end
+  end.
+
+Definition interp_init_expr s f instructions : option (store_record * value) :=
+  match interp_init_stack s f instructions nil with
+  | Some (later, [::value]) => Some (later, value)
+  | _ => None
+  end.
+
+Definition interp_init_ref s f instructions : option (store_record * value_ref) :=
+  match interp_init_expr s f instructions with
+  | Some (later, VAL_ref ref) => Some (later, ref)
+  | _ => None
+  end.
+
 Definition get_global_inits (s: store_record) (f: frame) (gs: list module_global) : option (list value):=
   those (map (fun g => interp_get_const s f g.(modglob_init)) gs).
 
@@ -337,13 +384,13 @@ Fixpoint interp_global_chain (s : store_record) (f : frame) (gs : list module_gl
   match gs with
   | nil => Some (s, f, nil)
   | g :: gs' =>
-      match interp_get_const s f g.(modglob_init) with
+      match interp_init_expr s f g.(modglob_init) with
       | None => None
-      | Some v =>
+      | Some (s_eval, v) =>
           match close_global_type f.(f_inst).(inst_defined_types) g.(modglob_type) with
           | Some closed =>
-              if closed_value_typing s v closed.(tg_t) then
-                let '(s1, addr) := alloc_glob s (closed, v) in
+               if closed_value_typing s_eval v closed.(tg_t) then
+                 let '(s1, addr) := alloc_glob s_eval (closed, v) in
                 match interp_global_chain s1 (const_frame_add_global f addr g.(modglob_type)) gs' with
                 | None => None
                 | Some (s2, f2, vs) => Some (s2, f2, v :: vs)
@@ -354,33 +401,34 @@ Fixpoint interp_global_chain (s : store_record) (f : frame) (gs : list module_gl
       end
   end.
 
-Definition get_elem_inits (s: store_record) (f: frame) (els: list module_element) : option (list (list value_ref)):=
-  those (map (fun el => those (map (fun e => interp_get_vref s f e) el.(modelem_init))) els).
+Fixpoint interp_elem_exprs s f expressions : option (store_record * list value_ref) :=
+  match expressions with
+  | nil => Some (s, nil)
+  | expression :: rest =>
+      match interp_init_ref s f expression with
+      | Some (s1, ref) =>
+          match interp_elem_exprs s1 f rest with
+          | Some (later, refs) => Some (later, ref :: refs)
+          | None => None
+          end
+      | None => None
+      end
+  end.
 
-Definition module_runtime_instance (s : store_record) (m : module) (imps : list extern_value)
-    (typeids : list defined_type) (source : t_context) : moduleinst :=
-  let i_fs := iota_N (length s.(s_funcs)) (length m.(mod_funcs)) in
-  let i_ts := iota_N (length s.(s_tables)) (length m.(mod_tables)) in
-  let i_ms := iota_N (length s.(s_mems)) (length m.(mod_mems)) in
-  let i_gs := iota_N (length s.(s_globals)) (length m.(mod_globals)) in
-  let i_es := iota_N (length s.(s_elems)) (length m.(mod_elems)) in
-  let i_ds := iota_N (length s.(s_datas)) (length m.(mod_datas)) in
-  let inst := {|
-    inst_context := source;
-    inst_defined_types := typeids;
-    inst_types := List.concat m.(mod_types);
-    inst_funcs := (ext_funcs imps ++ i_fs);
-    inst_tables := (ext_tables imps ++ i_ts);
-    inst_mems := (ext_mems imps ++ i_ms);
-    inst_globals := (ext_globals imps ++ i_gs);
-    inst_elems := (i_es);
-    inst_datas := (i_ds);
-    inst_exports := (map (get_exportinst
-      (Build_moduleinst (List.concat m.(mod_types)) (ext_funcs imps ++ i_fs)
-        (ext_tables imps ++ i_ts) (ext_mems imps ++ i_ms) (ext_globals imps ++ i_gs)
-        i_es i_ds nil typeids source)) m.(mod_exports))
-  |} in
-  inst.
+Fixpoint get_elem_inits (s : store_record) (f : frame) (els : list module_element) :
+    option (store_record * list (list value_ref)) :=
+  match els with
+  | nil => Some (s, nil)
+  | element :: rest =>
+      match interp_elem_exprs s f element.(modelem_init) with
+      | Some (s1, refs) =>
+          match get_elem_inits s1 f rest with
+          | Some (later, values) => Some (later, refs :: values)
+          | None => None
+          end
+      | None => None
+      end
+  end.
 
 Definition interp_alloc_module (s : store_record) (m : module) (imps : list extern_value)
     (gvs : list value) (rvs: list (list value_ref))
@@ -404,16 +452,6 @@ Definition interp_alloc_module (s : store_record) (m : module) (imps : list exte
   | _, _, _, _ => None
   end.
 
-Definition module_init_frame (s : store_record) (m : module) (v_imps : list extern_value)
-    (typeids : list defined_type) (source : t_context) : frame :=
-  Build_frame nil
-    (Build_moduleinst (List.concat m.(mod_types))
-      (ext_funcs v_imps ++ iota_N (length s.(s_funcs)) (length m.(mod_funcs)))
-      nil nil (ext_globals v_imps) nil nil nil typeids
-      (Build_t_context (List.concat m.(mod_types)) source.(tc_funcs) nil nil
-        (take (length (ext_globals v_imps)) source.(tc_globals))
-        nil nil nil nil None source.(tc_refs) typeids)).
-
 (* Use a monad for error reporting at some point? *)
 Definition interp_instantiate (hs: host_state) (s : store_record) (m : module) (v_imps : list extern_value) : option (host_state * store_record * frame * list basic_instruction) * string :=
   match module_type_checker m with
@@ -436,8 +474,12 @@ Definition interp_instantiate (hs: host_state) (s : store_record) (m : module) (
             | None => (None, "Error in evaluating global initialisers")
             | Some (s_init, f_init_final, g_inits) =>
                 match get_elem_inits s_init f_init_final m.(mod_elems) with
-                | Some r_inits =>
-                     match interp_alloc_module s m v_imps g_inits r_inits registry typeids with
+                 | Some (s_elems, r_inits) =>
+                      (* Preview function/global allocation fixes addresses.
+                         Only the real initializer heap is carried back into
+                         final component allocation; never replay allocations. *)
+                      let s_heap := upd_s_gc s s_elems.(s_gc) in
+                      match interp_alloc_module s_heap m v_imps g_inits r_inits registry typeids with
                      | Some (s', inst_final) =>
                          let f_final := Build_frame nil inst_final in
                          (Some (hs, s', f_final, get_init_expr_elems m.(mod_elems) ++ get_init_expr_datas m.(mod_datas) ++ get_init_expr_start m.(mod_start)), "")

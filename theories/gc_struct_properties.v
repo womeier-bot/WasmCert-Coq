@@ -996,4 +996,81 @@ Proof.
   by rewrite -lift_values_typing.
 Qed.
 
+(* Initialization previews need not yet satisfy full inst_typing: functions may
+   mention globals/tables that have not been allocated. Only checked canonical
+   declaration agreement is used for constructor resolution. *)
+Lemma initializer_struct_agreement s inst index fields :
+  source_type_identitiesb (s_types s) (inst_defined_types inst)
+    (inst_types inst) (inst_defined_types inst) ->
+  lookup_struct_type (inst_types inst) index = Some fields ->
+  exists id closed declaration,
+    resolve_inst_type inst index = Some id /\
+    expand_defined_type (s_types s) id = Some declaration /\
+    subtype_composite declaration = Comp_struct closed /\
+    those (List.map (close_field_type (inst_defined_types inst) 0) fields) = Some closed /\
+    resolve_struct_type s inst index = Some (id, closed).
+Proof.
+  move => Identities Lookup.
+  destruct (lookup_struct_type_kind Lookup) as [[final supers composite] [Entry Kind]].
+  simpl in Kind. subst composite.
+  apply source_type_identitiesb_correct in Identities.
+  destruct (Forall2_lookup Identities Entry)
+    as [id [Resolved [declaration [Closed Expanded]]]].
+  unfold close_subtype, close_composite_type in Closed. simpl in Closed.
+  destruct (_ && _); last discriminate.
+  destruct (those0 (List.map (close_type_index (inst_defined_types inst) 0) supers))
+    as [parents|]; last discriminate.
+  destruct (those0 (List.map (close_field_type (inst_defined_types inst) 0) fields))
+    as [closed|] eqn:Fields; last discriminate.
+  injection Closed as <-.
+  exists id, closed, (Sub_type final parents (Comp_struct closed)).
+  repeat split; try assumption.
+  - by rewrite -those_those0.
+  - by rewrite /resolve_struct_type /resolve_inst_type /lookup_N Resolved Expanded.
+Qed.
+
+Theorem initializer_struct_new_typed s inst default index fields values :
+  canonical_registry_valid (s_types s) ->
+  source_type_identitiesb (s_types s) (inst_defined_types inst)
+    (inst_types inst) (inst_defined_types inst) ->
+  lookup_struct_type (inst_types inst) index = Some fields ->
+  struct_new_valid default fields ->
+  closed_operands_typing s values (interpret_operand_results (inst_defined_types inst)
+    (struct_new_inputs default fields)) ->
+  exists later ref id object,
+    interp_struct_new s inst default index values = Some (later, ref) /\
+    resolve_inst_type inst index = Some id /\
+    later = upd_s_gc s (s_gc s ++ [::object]) /\
+    gcinst_typing later object /\
+    closed_value_typing later (VAL_ref ref) (CV_ref false (CH_defined (CT_def id))).
+Proof.
+  move => Registry Identities Lookup Valid Values.
+  destruct (initializer_struct_agreement Identities Lookup)
+    as [id [closed [declaration [Resolved [Expanded [Kind [Closed Runtime]]]]]]].
+  have Operands : exists operands,
+      (if default then
+        values = nil /\ those (List.map (fun field => closed_default_value (s_types s)
+          (closed_storage_value_type (field_storage field))) closed) = Some operands
+       else operands = values) /\
+      all2 (fun value field => closed_value_typing s value
+        (closed_storage_value_type (field_storage field))) operands closed.
+  { destruct default.
+    - destruct values; last discriminate.
+      destruct (struct_defaults_typed Closed Valid
+        (expanded_struct_field_valid Registry Expanded Kind))
+        as [defaults [Defaults Typed]].
+      by exists defaults.
+    - exists values. split; first reflexivity.
+      by rewrite /struct_new_inputs (closed_struct_operands s values Closed) in Values. }
+  destruct Operands as [operands [Selected Typed]].
+  destruct (alloc_struct_total id Typed) as [later [ref Allocated]].
+  destruct (alloc_struct_typed Expanded Kind Typed Allocated)
+    as [object [World [Reference [Object Result]]]].
+  exists later, ref, id, object. repeat split; try assumption.
+  rewrite /interp_struct_new Runtime.
+  destruct default.
+  - destruct Selected as [-> Defaults]. by rewrite eq_refl Defaults.
+  - by rewrite -Selected.
+Qed.
+
 End Host.

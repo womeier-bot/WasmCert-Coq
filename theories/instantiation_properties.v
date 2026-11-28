@@ -5,6 +5,7 @@ From Stdlib Require Import Program.Equality NArith.
 Require Export instantiation_spec.
 Require Export type_preservation properties.
 From Wasm Require Import extended_const.
+From Wasm Require Import initializer_progress.
 From Wasm Require Import closed_initializer_properties closed_operand_properties
   gc_closed_runtime_properties gc_type_context_properties gc_declaration_typing
   gc_declaration_typing_properties.
@@ -798,6 +799,7 @@ Qed.
 Lemma init_value_typing: forall C closed hs s f bes v t,
   reduce_trans (hs, s, f, (to_e_list bes)) (hs, s, f, [::$V v]) ->
   const_exprs C bes ->
+  all nonallocating_instruction bes ->
   be_typing C bes (Tf nil [::t]) ->
   canonical_registry_valid s.(s_types) ->
   registered_function_references s ->
@@ -810,9 +812,9 @@ Lemma init_value_typing: forall C closed hs s f bes v t,
                 value_typing s f.(f_inst).(inst_defined_types) v t.(tg_t)) ->
   value_typing s f.(f_inst).(inst_defined_types) v t.
 Proof.
-  move => C closed hs s f bes v t Hreduce Hconst Hbet Registry Registered
+  move => C closed hs s f bes v t Hreduce Hconst Pure Hbet Registry Registered
     Closed Names Hsfunc Hsglobtype.
-  by eapply extended_init_value_typing; eauto.
+  by eapply pure_init_value_typing; eauto.
 Qed.
 
 Lemma closed_import_globals_lookup registry actual expected index gt :

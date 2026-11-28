@@ -781,4 +781,68 @@ let () =
            BigZ.equal (Wasm_int.Int32.unsigned immutable) (BigZ.of_int 65535)
        | _ -> false))
     [-2147483648; -65537; -1; 0; 127; 128; 255; 256; 32767; 32768; 65535; 65536];
+  (* Main initializer allocation is sequential across globals and element
+     expressions. Final allocation and pending table initialization must retain
+     exactly those objects and aliases, not replay/discard their allocations. *)
+  let init_code = octets [0; 0x23; 1; 0x41; 42; 0xfb; 5; 0; 0;
+                         0x23; 0; 0xfb; 2; 0; 0; 0x0b] in
+  let init_binary = octets [0; 0x61; 0x73; 0x6d; 1; 0; 0; 0] ^
+    binary_section 1 (octets [2; 0x5f; 1; 0x7f; 1; 0x60; 0; 1; 0x7f]) ^
+    binary_section 3 (octets [1; 1]) ^
+    binary_section 4 (octets [1; 0x63; 0; 0; 2]) ^
+    binary_section 6 (octets [
+      3;
+      0x64; 0; 0; 0x41; 7; 0xfb; 0; 0; 0x0b;
+      0x63; 0; 0; 0x23; 0; 0x0b;
+      0x64; 0; 0; 0xfb; 1; 0; 0x0b]) ^
+    binary_section 7 (octets [1; 4; 0x6d; 0x61; 0x69; 0x6e; 0; 0]) ^
+    binary_section 9 (octets [
+      2;
+      5; 0x64; 0; 3; 0x23; 0; 0x0b; 0x41; 8; 0xfb; 0; 0; 0x0b;
+        0xfb; 1; 0; 0x0b;
+      6; 0; 0x41; 0; 0x0b; 0x63; 0; 2; 0x23; 0; 0x0b;
+        0x41; 9; 0xfb; 0; 0; 0x0b]) ^
+    binary_section 10 (octets [1; String.length init_code] ^ init_code) in
+  let initialized_module =
+    match run_parse_module (List.of_seq (String.to_seq init_binary)) with
+    | Some m -> m | None -> failwith "allocating initializer fixture parsing" in
+  let initialized_store, initialized_frame, pending =
+    match Runtime.interp_instantiate_wrapper (Obj.magic ()) Runtime.empty_store_record
+      initialized_module [] with
+    | Some (store, (frame, pending)), _ -> store, frame, pending
+    | _ -> failwith "main allocating initializer instantiation" in
+  let refs addresses = List.map (fun n -> VAL_ref_gc (BigZ.of_int n)) addresses in
+  check "main allocating initializers produce exactly five heap objects"
+    (List.length initialized_store.s_gc = 5);
+  check "main sequential global initialization preserves alias identity"
+    (List.map (fun g -> g.g_val) initialized_store.s_globals =
+      List.map (fun ref -> VAL_ref ref) (refs [0; 0; 1]));
+  check "main sequential element initialization threads fresh object addresses"
+    (List.map (fun e -> e.eleminst_elem) initialized_store.s_elems =
+      [refs [0; 2; 3]; refs [0; 4]]);
+  check "main allocating initializer payloads survive final module allocation"
+    (List.map (fun object_ -> object_.gcinst_fields) initialized_store.s_gc =
+      List.map (fun n -> [VAL_num (VAL_int32 (i32 (BigZ.of_int n)))]) [7; 0; 8; 0; 9]);
+  check "main allocating initializer objects retain canonical producer type"
+    (List.for_all (fun object_ ->
+       Some object_.gcinst_type = Runtime.resolve_type initialized_frame.f_inst BigZ.zero)
+       initialized_store.s_gc);
+  let rec run_initialized fuel cfg depth =
+    if fuel = 0 then failwith "allocating initializer pending code fuel";
+    match Runtime.run_one_step (Obj.magic ()) cfg depth with
+    | RSC_normal (_, next, next_depth) -> run_initialized (fuel - 1) next next_depth
+    | RSC_value (store, _, [VAL_num (VAL_int32 result)])
+        when BigZ.equal (Wasm_int.Int32.unsigned result) (BigZ.of_int 42) -> store
+    | _ -> failwith "allocating initializer pending/main execution" in
+  let initialized_final = run_initialized 500
+    (Runtime.interp_cfg_of_wasm (initialized_store, (initialized_frame,
+      pending @
+      [AI_invoke (List.hd initialized_frame.f_inst.inst_funcs)]))) BigZ.zero in
+  check "main table initialization retains allocated global/object aliases"
+    ((List.hd initialized_final.s_tables).tableinst_elem = refs [0; 4]);
+  check "main table/segment operations do not allocate duplicate GC objects"
+    (List.length initialized_final.s_gc = 5);
+  check "main nullable global alias mutates the original allocated object"
+    ((List.hd initialized_final.s_gc).gcinst_fields =
+      [VAL_num (VAL_int32 (i32 (BigZ.of_int 42)))]);
   Printf.printf "GC extraction: %d/%d checks passed\n" !checks !checks

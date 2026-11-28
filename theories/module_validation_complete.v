@@ -39,7 +39,7 @@ Proof.
       by move => es [Hconst Htype].
     + eapply List.Forall_impl; last exact Hinits.
       move => es [Hconst Htype].
-      by apply/b_e_type_checker_reflects_typing.
+      by apply initializer_type_checker_correct.
   - unfold elemmode_valid in Hmode.
     unfold module_elem_mode_checker.
     destruct mode => //.

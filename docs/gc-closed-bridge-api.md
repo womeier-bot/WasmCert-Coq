@@ -238,6 +238,74 @@ Allocating GC constructors are not routed through the existing pure constant
 evaluator. Stateful initializer support remains unfinished; main struct
 instruction support does not imply allocating-constant or full GC support.
 
+### Stateful allocating struct initializers
+
+The main `interp_global_chain` now calls `interp_init_expr`, which returns
+`option (store_record * value)`. `interp_init_step` and `interp_init_stack`
+thread each actual constructor's store through the rest of the expression.
+The pure `interp_const_step/stack/get_const` interfaces remain pure.
+`interp_elem_exprs` and `get_elem_inits` thread stores left-to-right across
+expressions and segments; final module allocation starts with the resulting
+GC heap while preserving the previewed component addresses. Allocations are
+neither replayed in the final store nor discarded.
+
+`initializer_typing` independently relates a produced source type to the
+expected type with `field_operand_matches`. `initializer_type_checker_correct`
+proves equivalence for the actual result checker, including same-binding
+non-null-to-nullable refinement. Actual global allocation also checks the value
+against the closed expected descriptor in the updated store.
+
+`constant_evaluation.v` proves reduction soundness of these actual executable
+entry points and of the sequential global/element relations, append-only heap
+growth, and store extension. `init_struct_checker_step_complete` proves checked
+constructor progress and typed operands/results under a canonical producer
+preview; `initializer_struct_new_typed` uses checked declaration agreement
+without assuming the not-yet-allocated full instance is already typed.
+
+`initializer_progress.v` proves whole-expression completion, typed results in
+the returned store, preservation of old/new heap objects, and sequential
+global/element completion with a growing producer environment. Its
+`initializer_nonallocating_corollary` recovers the pure evaluator only on the
+actual nonallocating instruction domain. The old pure administrative
+preservation theorem remains unchanged; its source-fragment corollaries now
+explicitly require that domain.
+
+The relational `instantiate` contract now contains real preview allocation,
+`global_init_chain`, `elements_init_chain` and final component allocation from
+the returned heap, not replay in a final store. `module_runtime_instance` and
+`module_init_frame` are shared definitions in `instantiation_spec.v`.
+`interp_instantiate_imp_instantiate` proves executable-to-relational phase
+soundness. `interp_instantiate_complete` retains its validated-module,
+typed-import and canonical-import premises and derives completion of the
+actual allocating execution without initializer-success assumptions.
+
+`initializer_reduction.v` proves backwards evaluator correspondence for core
+constant reductions, then actual relational global/element phase typing.
+`initializer_module_properties.v` derives phase invariants from checked modules
+and imports. Preview-to-final value and heap typing uses equal canonical
+function identity projections, equal registries and the **same allocated heap**,
+not equality of closures or the original input heap.
+
+`instantiation_sound_with_code` retains its original premises and proves final
+store typing, original-to-final extension, final frame typing and the actual
+pending element/data/start configuration. The downstream
+`closed_extraction_safety.v` wrappers and finite-execution safety build against
+this stateful endpoint. No initializer-success or output-typing assumption is
+added. Full build, forced tests and independent kernel checks pass, including
+the new reduction/module lemmas and the whole extracted-safety chain.
+
+Production and the pinned final-spec reference pass **50 cases, 90/90 commands**.
+Actual final-heap extraction passes **1452/1452**, including shared global/table
+aliases and distinct fresh allocations; prior gates remain enabled.
+
+The target constant set was checked against the pinned final Core 3.0
+reference's `valid/valid.ml:is_const`: numeric/vector literals, i32/i64
+add/sub/mul, `ref.null`, `ref.func`, `ref.i31`, immutable `global.get`,
+`struct.new/default`, `array.new/default/fixed` and the external conversions.
+Field accesses/mutations, array accesses/bulk operations and casts are not
+constant instructions. Only the supported struct constructors have been
+added here; arrays and external conversions remain unfinished.
+
 ### Main reference tests and casts
 
 `BI_ref_test : reference_type -> basic_instruction` and

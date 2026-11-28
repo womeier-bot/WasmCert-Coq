@@ -349,7 +349,9 @@ Proof.
   - split.
     + change (const_exprs (initializer_type_names C names) (modglob_init g)).
       by rewrite initializer_const_type_names.
-    + by apply initializer_source_type_names.
+     + destruct Typed as [actual [Typed Matching]].
+       exists actual. split; last exact Matching.
+       by apply initializer_source_type_names.
   - exact (IH _ Tail).
 Qed.
 

@@ -161,6 +161,8 @@ Proof.
   split; [exact Equal|]; split.
   - eapply List.Forall_impl; last exact Inits.
     move => es [Const Typed]; split; first by rewrite -(const_exprs_context es Globals).
+    destruct Typed as [actual [Typed Matching]].
+    exists actual. split; last exact Matching.
     eapply const_typing_context; eauto.
   - destruct mode as [|idx offset|] => //.
     destruct Mode as [[limits element] [Lookup [Elem [Offset Const]]]].

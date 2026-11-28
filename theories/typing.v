@@ -533,6 +533,14 @@ Inductive be_typing : t_context -> seq basic_instruction -> instr_type -> Prop :
 Definition expr_typing (C: t_context) (bes: list basic_instruction) (ts: result_type) : Prop :=
   be_typing C bes (Tf nil ts).
 
+(* Initializer result acceptance is independent of mutable declaration matching.
+   A produced non-null reference may initialize the same nullable heap binding.
+   Closing/acceptance uses the producer's actual canonical names. *)
+Definition initializer_typing (C : t_context) (instructions : list basic_instruction)
+    (expected : value_type) : Prop :=
+  exists actual, be_typing C instructions (Tf nil [::actual]) /\
+    field_operand_matches actual expected.
+
 Definition func_typing (C: t_context) (code: module_func) (tf: function_type) : Prop :=
   let: {| modfunc_type := x; modfunc_locals := ts; modfunc_body := bes |} := code in
   match lookup_function_type C.(tc_types) x with

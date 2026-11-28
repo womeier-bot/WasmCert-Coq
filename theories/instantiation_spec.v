@@ -393,6 +393,9 @@ Definition const_expr (c : t_context) (b_e : basic_instruction) : bool :=
   | BI_ref_null _ => true
   | BI_ref_func _ => true
   | BI_ref_i31 => true
+  (* Core 3.0 constant constructors allocate. Their initializer evaluator must
+     return the updated store; field reads/writes are not constant operations. *)
+  | BI_struct_new _ _ => true
   | BI_binop t op => const_binop t op
   | BI_global_get k =>
       match lookup_N c.(tc_globals) k with
@@ -441,7 +444,7 @@ Definition const_context_add_globals (c : t_context) (gts : list global_type) : 
 
 Definition extended_global_typing (c : t_context) (g : module_global) : Prop :=
   extended_const_exprs c g.(modglob_init) /\
-  be_typing c g.(modglob_init) (Tf nil [::g.(modglob_type).(tg_t)]).
+  initializer_typing c g.(modglob_init) g.(modglob_type).(tg_t).
 
 (* Check each initializer before exposing its own type.  Thus immutable
    predecessors are visible, but self and forward references are not. *)
@@ -457,7 +460,7 @@ Definition module_global_typing (c : t_context) (g : module_global) (tg : global
   let '{| modglob_type := tg'; modglob_init := es |} := g in
   const_exprs c es /\
   tg = tg' /\
-    typing.be_typing c es (Tf nil [::tg.(tg_t)]).
+    initializer_typing c es tg.(tg_t).
 
 Definition elemmode_valid (c: t_context) (emode: module_elemmode) (t: reference_type) : Prop :=
   match emode with
@@ -475,7 +478,7 @@ Definition elemmode_valid (c: t_context) (emode: module_elemmode) (t: reference_
 Definition module_elem_typing (c : t_context) (e : module_element) (t: reference_type) : Prop :=
   let '{| modelem_type := t'; modelem_init := e_inits; modelem_mode := emode |} := e in
   t = t' /\
-  List.Forall (fun es => const_exprs c es /\ typing.be_typing c es (Tf nil [::T_ref t])) e_inits /\
+  List.Forall (fun es => const_exprs c es /\ initializer_typing c es (T_ref t)) e_inits /\
   elemmode_valid c emode t.  
 
 Definition datamode_valid (c: t_context) (dmode: module_datamode) : Prop :=
@@ -725,13 +728,36 @@ Inductive global_init_chain (hs : host_state) :
     store_record -> frame -> list value -> Prop :=
 | global_init_chain_nil : forall s f,
     global_init_chain hs s f nil s f nil
-| global_init_chain_cons : forall s f g gs v closed s1 addr s2 f2 vs,
-    reduce_trans (hs, s, f, to_e_list g.(modglob_init))
-                 (hs, s, f, [::v_to_e v]) ->
+| global_init_chain_cons : forall s f g gs s_eval v closed s1 addr s2 f2 vs,
+     reduce_trans (hs, s, f, to_e_list g.(modglob_init))
+                  (hs, s_eval, f, [::v_to_e v]) ->
     close_global_type f.(f_inst).(inst_defined_types) g.(modglob_type) = Some closed ->
-    alloc_glob s (closed, v) = (s1, addr) ->
+     alloc_glob s_eval (closed, v) = (s1, addr) ->
     global_init_chain hs s1 (const_frame_add_global f addr g.(modglob_type)) gs s2 f2 vs ->
-    global_init_chain hs s f (g :: gs) s2 f2 (v :: vs).
+     global_init_chain hs s f (g :: gs) s2 f2 (v :: vs).
+
+(* Element expressions execute left-to-right, including their allocations.
+   Segment allocation happens afterward; references may alias earlier globals. *)
+Inductive element_exprs_init (hs : host_state) (f : frame) :
+    store_record -> list (list basic_instruction) ->
+    store_record -> list value_ref -> Prop :=
+| element_exprs_init_nil : forall s,
+    element_exprs_init hs f s nil s nil
+| element_exprs_init_cons : forall s expression rest next ref later refs,
+    reduce_trans (hs, s, f, to_e_list expression)
+      (hs, next, f, [::v_to_e (VAL_ref ref)]) ->
+    element_exprs_init hs f next rest later refs ->
+    element_exprs_init hs f s (expression :: rest) later (ref :: refs).
+
+Inductive elements_init_chain (hs : host_state) (f : frame) :
+    store_record -> list module_element ->
+    store_record -> list (list value_ref) -> Prop :=
+| elements_init_chain_nil : forall s,
+    elements_init_chain hs f s nil s nil
+| elements_init_chain_cons : forall s element rest next refs later values,
+    element_exprs_init hs f s element.(modelem_init) next refs ->
+    elements_init_chain hs f next rest later values ->
+    elements_init_chain hs f s (element :: rest) later (refs :: values).
 
 Definition instantiate_elems f (hs : host_state) (s' : store_record) m (r_inits: list (list value_ref)) : Prop :=
   List.Forall2
@@ -855,23 +881,64 @@ Definition closed_import_subtyping registry (actual expected : closed_extern_typ
   | _, _ => false
   end.
 
-(* In Wasm 2.0, the module exports are now a part of the module instance. *)
+(* Preview and final allocation use identical component addresses. Their heaps
+   may differ because initializer evaluation allocates before final components. *)
+Definition module_runtime_instance (s : store_record) (m : module) (imps : list extern_value)
+    (typeids : list defined_type) (source : t_context) : moduleinst :=
+  let i_fs := iota_N (length s.(s_funcs)) (length m.(mod_funcs)) in
+  let i_ts := iota_N (length s.(s_tables)) (length m.(mod_tables)) in
+  let i_ms := iota_N (length s.(s_mems)) (length m.(mod_mems)) in
+  let i_gs := iota_N (length s.(s_globals)) (length m.(mod_globals)) in
+  let i_es := iota_N (length s.(s_elems)) (length m.(mod_elems)) in
+  let i_ds := iota_N (length s.(s_datas)) (length m.(mod_datas)) in
+  {| inst_context := source;
+     inst_defined_types := typeids;
+     inst_types := List.concat m.(mod_types);
+     inst_funcs := ext_funcs imps ++ i_fs;
+     inst_tables := ext_tables imps ++ i_ts;
+     inst_mems := ext_mems imps ++ i_ms;
+     inst_globals := ext_globals imps ++ i_gs;
+     inst_elems := i_es;
+     inst_datas := i_ds;
+     inst_exports := map (get_exportinst
+       (Build_moduleinst (List.concat m.(mod_types)) (ext_funcs imps ++ i_fs)
+         (ext_tables imps ++ i_ts) (ext_mems imps ++ i_ms) (ext_globals imps ++ i_gs)
+         i_es i_ds nil typeids source)) m.(mod_exports) |}.
+
+Definition module_init_frame (s : store_record) (m : module) (v_imps : list extern_value)
+    (typeids : list defined_type) (source : t_context) : frame :=
+  Build_frame nil
+    (Build_moduleinst (List.concat m.(mod_types))
+      (ext_funcs v_imps ++ iota_N (length s.(s_funcs)) (length m.(mod_funcs)))
+      nil nil (ext_globals v_imps) nil nil nil typeids
+      (Build_t_context (List.concat m.(mod_types)) source.(tc_funcs) nil nil
+        (take (length (ext_globals v_imps)) source.(tc_globals))
+        nil nil nil nil None source.(tc_refs) typeids)).
+
+(* Independent stateful phase execution, not replay in an already allocated
+   final store. No initializer completion or output typing is assumed here. *)
 Definition instantiate (s : store_record) (m : module) (v_imps : list extern_value)
                        (z : (store_record * frame * list basic_instruction)) : Prop :=
   let '(s_end, f, bes) := z in
-  exists t_imps_mod t_imps t_exps hs' inst g_inits r_inits closed_expected,
+  exists t_imps_mod t_imps t_exps hs' inst g_inits r_inits closed_expected
+    registry typeids source allocated addresses s_globals f_globals s_elements,
     module_typing m t_imps_mod t_exps /\
     List.Forall2 (external_typing s) v_imps t_imps /\
-    those (map (close_import_desc s_end.(s_types) inst.(inst_defined_types))
+    close_and_validate_type_groups s.(s_types) (module_type_groups m) =
+      Some (registry, typeids) /\
+    source_type_identitiesb registry typeids (List.concat m.(mod_types)) typeids = true /\
+    module_source_context m = Some source /\
+    those (map (close_import_desc registry typeids)
       (map imp_desc m.(mod_imports))) = Some closed_expected /\
-    List.Forall2 (closed_import_subtyping s_end.(s_types)) t_imps closed_expected /\
-    alloc_module s m v_imps g_inits r_inits (s_end, inst) /\
-    let inst_init := inst in
-    let f_init := Build_frame nil inst_init in
-    (* Init values *)
-    instantiate_globals f_init hs' s_end m g_inits /\
-    instantiate_elems f_init hs' s_end m r_inits /\
+    List.Forall2 (closed_import_subtyping registry) t_imps closed_expected /\
+    alloc_funcs s m.(mod_funcs) (module_runtime_instance s m v_imps typeids source) =
+      (allocated, addresses) /\
+    global_init_chain hs' (upd_s_types allocated registry)
+      (module_init_frame s m v_imps typeids source)
+      m.(mod_globals) s_globals f_globals g_inits /\
+    elements_init_chain hs' f_globals s_globals m.(mod_elems) s_elements r_inits /\
+    alloc_module (upd_s_gc s s_elements.(s_gc)) m v_imps g_inits r_inits (s_end, inst) /\
     f = Build_frame nil inst /\
-      bes = get_init_expr_elems m.(mod_elems) ++ get_init_expr_datas m.(mod_datas) ++ get_init_expr_start m.(mod_start).
+       bes = get_init_expr_elems m.(mod_elems) ++ get_init_expr_datas m.(mod_datas) ++ get_init_expr_start m.(mod_start).
 
 End Instantiation_spec.

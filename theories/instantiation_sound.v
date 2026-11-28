@@ -11,6 +11,8 @@ From Wasm Require Import closed_initializer_properties.
 From Wasm Require Import closed_instantiation_properties.
 From Wasm Require Import gc_closed_runtime_properties.
 From Wasm Require Import instantiation_code_typing closed_source_translation closed_context_properties.
+From Wasm Require Import initializer_module_properties initializer_reduction
+  initializer_progress extended_const_complete module_validation_complete constant_evaluation.
 From Stdlib Require Import ZArith.
 
 (* see common.v *)
@@ -84,22 +86,44 @@ Proof.
   move => s m v_imps s' f exps HST Hinst.
   unfold instantiate in Hinst.
   destruct Hinst as [t_imps_mod [t_imps [t_exps [hs' [inst [g_inits [r_inits
-    [closed_expected [Hmodtype [Himptype [Hclosedimports [Hsubtype
-      [Hallocmodule [Hinstglob [Hinstelem [Heqf Heqexps]]]]]]]]]]]]]]]].
-
-  destruct (allocated_module_initializer_registration HST Hallocmodule)
-    as [Hregistry Hregistered].
+    [closed_expected [phase_registry [phase_names [phase_source [preview [preview_addresses
+      [phase_globals [f_globals [s_elements [Hmodtype [Himptype [PhaseClosing [PhaseIdentity
+        [PhaseSource [Hclosedimports [Hsubtype [PreviewAllocation
+          [Hinstglob [Hinstelem [Hallocmodule [Heqf Heqexps]]]]]]]]]]]]]]]]]]]]]]]]]]]].
 
   unfold alloc_module in Hallocmodule.
   destruct Hallocmodule as [registry [typeids [source [closed_tables
     [closed_globals [closed_elements [Hclosed [Hidentity [Htypeids
-      [Hsource [Hinstcontext [Htables [Hglobals [Helements Hallocmodule]]]]]]]]]]]]]].
-  destruct (alloc_funcs _ _ _) as [s1 ifs] eqn:Hallocfuncs.
-  destruct (alloc_tabs _ _) as [s2 its] eqn:Halloctabs.
-  destruct (alloc_mems _ _) as [s3 ims] eqn:Hallocmems.
-  destruct (alloc_globs _ _ _) as [s4 igs] eqn:Hallocglobs.
-  destruct (alloc_elems _ _ _) as [s5 ies] eqn:Hallocelems.
-  destruct (alloc_datas _ _) as [s6 ids] eqn:Hallocdatas.
+       [Hsource [Hinstcontext [Htables [Hglobals [Helements Hallocmodule]]]]]]]]]]]]]].
+  cbn [s_types upd_s_gc] in Hclosed.
+  rewrite PhaseClosing in Hclosed. injection Hclosed as RegistryEq NamesEq.
+  subst phase_registry phase_names.
+  rewrite PhaseSource in Hsource. injection Hsource as SourceEq.
+  subst phase_source.
+  rename PhaseClosing into Hclosed. rename PhaseSource into Hsource.
+  have Checked := module_type_checker_complete _ _ _ Hmodtype.
+  have Phases :
+      store_extension s s_elements /\
+      s_types s_elements = registry /\
+      s_funcs s_elements = s_funcs preview /\
+      List.Forall2 (fun global value => value_typing s_elements typeids value
+        (tg_t (modglob_type global))) (mod_globals m) g_inits /\
+      List.Forall2 (fun element refs => List.Forall (fun ref =>
+        value_typing s_elements typeids (VAL_ref ref) (T_ref (modelem_type element))) refs)
+        (mod_elems m) r_inits /\
+      List.Forall (fun object => gcinst_typing s_elements object = true) (s_gc s_elements).
+  { eapply module_relational_initializers_typed with
+      (expected_source := t_imps_mod) (exports := t_exps)
+      (descriptors := closed_globals); eauto. }
+  destruct Phases as [PhaseExtension [PhaseTypes [PhaseFunctions
+    [PhaseGlobalValues [PhaseElementValues PhaseHeap]]]]].
+  have RegistryValid := proj1 (close_and_validate_type_groups_sound _ _ _ _ Hclosed).
+  destruct (alloc_funcs (upd_s_gc s (s_gc s_elements)) (mod_funcs m) inst) as [s1 ifs] eqn:Hallocfuncs.
+  destruct (alloc_tabs s1 closed_tables) as [s2 its] eqn:Halloctabs.
+  destruct (alloc_mems s2 (map modmem_type (mod_mems m))) as [s3 ims] eqn:Hallocmems.
+  destruct (alloc_globs s3 closed_globals g_inits) as [s4 igs] eqn:Hallocglobs.
+  destruct (alloc_elems s4 closed_elements r_inits) as [s5 ies] eqn:Hallocelems.
+  destruct (alloc_datas s5 (mod_datas m)) as [s6 ids] eqn:Hallocdatas.
 
   remove_bools_options.
 
@@ -109,17 +133,17 @@ Proof.
   have GCglobs := alloc_globs_gc_unchanged Hallocglobs.
   have GCelems := alloc_elems_gc_unchanged Hallocelems.
   have GCdatas := alloc_datas_gc_unchanged Hallocdatas.
-  have GCunchanged : s_gc s6 = s_gc s.
+  have GCunchanged : s_gc s6 = s_gc s_elements.
   { by rewrite GCdatas GCelems GCglobs GCmems GCtabs GCfuncs. }
   apply alloc_func_iota_N in Hallocfuncs.
   apply alloc_table_iota_N in Halloctabs.
   apply alloc_mem_iota_N in Hallocmems.
   have Hgloblen : length g_inits = length closed_globals.
-  { apply List.Forall2_length in Hinstglob.
+   { have LengthRun := initializer_global_reduction_length Hinstglob.
     have Length := those_length Hglobals.
     rewrite !List.length_map in Length. by lias. }
   have Helemlen : length r_inits = length closed_elements.
-  { apply List.Forall2_length in Hinstelem.
+   { have LengthRun := initializer_elements_reduction_length Hinstelem.
     have Length := those_length Helements.
     rewrite !List.length_map in Length. by lias. }
   apply alloc_global_iota_N in Hallocglobs; last exact Hgloblen.
@@ -128,11 +152,13 @@ Proof.
 
   (* Important to prove the goals first separately as there is some sort of dependency *)
   assert (store_extension s s') as Hstoreext.
-  { 
+  {
+    have HeapExtension : component_extension gc_extension (s_gc s) (s_gc s_elements).
+    { move/andP: PhaseExtension => [_ HeapExtension]. exact HeapExtension. }
     extract_premise.
     destruct s, s1, s2, s3, s4, s5, s6; simpl in *; subst.
     unfold store_extension => /=.
-    rewrite component_extension_gc_same andbT.
+    rewrite HeapExtension andbT.
     apply/andP; split; last first.
     { apply gc_type_context_properties.canonical_registry_prefixb_correct.
       apply gc_declaration_typing_properties.close_and_validate_type_groups_sound in Hclosed.
@@ -165,7 +191,6 @@ Proof.
   clear Hprefix. rename Rebased into Hprefix.
   set f_init := Build_frame nil inst.
   fold f_init in Hinstglob, Hinstelem.
-  rewrite Htypeids in Hclosedimports.
   have ImportGlobals := closed_import_global_projection Hmimptype Hclosedimports.
   have ImportTables := closed_import_table_projection Hmimptype Hclosedimports.
   match type of Hmfunctype with
@@ -199,6 +224,9 @@ Proof.
   destruct ContextClosed as [closed_init CloseInit].
   have RegistryWorld : s_types s' = registry.
   { by rewrite (proj1 Hallocmodule). }
+  have Hregistry : canonical_registry_valid (s_types s').
+  { by rewrite RegistryWorld. }
+  rewrite -RegistryWorld in Hsubtype Hclosedimports.
   have IdentitiesLater :
       gc_declaration_typing.source_type_identitiesb (s_types s') typeids
         Cmodule.(tc_types) typeids.
@@ -213,85 +241,38 @@ Proof.
     specialize (closed_import_component_lengths Hsubtype) as [_ [_ [_ Hlen']]].
     by lias.
   }
-  assert (forall n addr, List.nth_error f_init.(f_inst).(inst_funcs) n = Some addr ->
-    (addr < N.of_nat (length s'.(s_funcs)))%N) as Hinitfunc.
-  { unfold f_init.
-    extract_premise.
-    destruct inst, s, s1, s2, s3, s4, s5, s6; simpl in *; subst.
-    move => n addr Hnth.
-    rewrite List.length_app List.length_map.
-    apply cat_lookup in Hnth as [Hnth | Hnth].
-    - apply ext_funcs_lookup_exist in Hnth as [k Hnthaddr].
-      eapply Forall2_nth_impl in Himptype as [et [Hnthext Hext]]; last by apply Hnthaddr.
-       unfold external_typing, ext_typing, lookup_func_defined_type in Hext; simpl in Hext.
-      remove_bools_options.
-      unfold lookup_N in *.
-       match goal with
-       | Found : List.nth_error _ _ = Some _ |- _ =>
-           apply nth_error_Some_length in Found
-       end.
-       by lias.
-    - apply iota_N_lookup_Some in Hnth as [-> Hlength].
-      by lias.
-  }
-  assert (forall idx v gt, sglob_val s' f_init.(f_inst) idx = Some v ->
-    lookup_N Cinit.(tc_globals) idx = Some gt ->
-    value_typing s' inst.(inst_defined_types) v gt.(tg_t)) as Hinitimport.
-  { move => idx v gt Get Lookup.
-    change (lookup_N (ext_t_globals t_imps_mod) idx = Some gt) in Lookup.
-    destruct (those_map_lookup ImportGlobals Lookup) as [expected [Closed Slot]].
-    have Value : closed_value_typing s' v expected.(tg_t).
-    { eapply imported_global_value_typing with (s := s) (v_imps := v_imps)
-        (t_imps := t_imps) (t_imps_mod := closed_expected)
-        (added_globals := map (fun '(g, v) => gen_global_instance g v)
-          (List.combine closed_globals g_inits))
-        (added_addrs := iota_N (length s.(s_globals)) (length closed_globals));
-        try eassumption.
-    - rewrite global_instances_map.
-      extract_premise.
-      destruct s, s1, s2, s3, s4, s5, s6; simpl in *; subst.
-      reflexivity.
-    - unfold f_init.
-      extract_premise.
-      destruct inst, s, s1, s2, s3, s4, s5, s6; simpl in *; subst.
-      reflexivity. }
-    unfold value_typing. rewrite Htypeids.
-    destruct (close_global_type_agreement _ _ _ Closed)
-      as [_ ValueClosed].
-    by rewrite ValueClosed.
-  }
-  assert (forall j g v, List.nth_error mod_globals j = Some g ->
-    List.nth_error g_inits j = Some v ->
-    sglob_val s' f_init.(f_inst) (N.of_nat (length Cinit.(tc_globals) + j)) = Some v) as Hinitdefined.
-  { move => j g v Hg Hv.
-    change (sglob_val s' f_init.(f_inst)
-      (N.of_nat (length (ext_t_globals t_imps_mod) + j)) = Some v).
-     rewrite Himportslen.
-     have SourceGlobal : List.nth_error (map modglob_type mod_globals) j =
-         Some (modglob_type g) by rewrite nth_error_map' Hg.
-     destruct (those_map_lookup Hglobals SourceGlobal)
-       as [descriptor [Closed Slot]].
-     eapply sglob_val_defined with (oldgs := s.(s_globals)) (imports := ext_globals v_imps)
-      (gs := closed_globals) (vs := g_inits); eauto.
-    - rewrite global_instances_map.
-      extract_premise.
-      destruct s, s1, s2, s3, s4, s5, s6; simpl in *; subst.
-      reflexivity.
-    - unfold f_init.
-      extract_premise.
-      destruct inst, s, s1, s2, s3, s4, s5, s6; simpl in *; subst.
-      reflexivity.
-  }
+  have FinalHeap : s_gc s_elements = s_gc s'.
+  { by rewrite (proj1 Hallocmodule) /= GCunchanged. }
+  have FinalTypes : s_types s_elements = s_types s'.
+  { by rewrite PhaseTypes RegistryWorld. }
+  have FinalFunctions :
+      s_funcs s' = s_funcs s ++ map (fun code => gen_func_instance code inst) mod_funcs.
+  { extract_premise.
+    destruct s, s1, s2, s3, s4, s5, s6; simpl in *; subst. reflexivity. }
+  have PreviewFunctions := alloc_func_iota_N PreviewAllocation.
+  have PreviewWorld :
+      s_funcs s_elements = s_funcs s ++
+        map (fun code => gen_func_instance code
+          (module_runtime_instance s
+            (Build_module mod_types mod_funcs mod_tables mod_mems mod_globals
+              mod_elems mod_datas mod_start mod_imports mod_exports)
+            v_imps typeids source)) mod_funcs.
+  { rewrite PhaseFunctions. destruct PreviewFunctions as [_ [World _]].
+    by rewrite World. }
+  have FunctionIdentities : forall address,
+      lookup_func_defined_type s_elements address = lookup_func_defined_type s' address.
+  { eapply initializer_function_identity_world; try exact PreviewWorld;
+      try exact FinalFunctions.
+    - by rewrite PhaseTypes RegistryWorld.
+    - simpl. by rewrite Htypeids. }
   assert (List.Forall2 (fun g v =>
     value_typing s' inst.(inst_defined_types) v g.(modglob_type).(tg_t))
      mod_globals g_inits) as Hglobalvalues.
-  { eapply global_init_values_typing with (C := Cinit) (f := f_init); eauto. }
-  assert (forall idx v gt, sglob_val s' f_init.(f_inst) idx = Some v ->
-    lookup_N (Cinit.(tc_globals) ++ gts) idx = Some gt ->
-    value_typing s' inst.(inst_defined_types) v gt.(tg_t)) as Hinitall.
-  { rewrite Hgts.
-    by eapply global_init_context_typing; eauto.
-  }
+  { rewrite Htypeids. eapply List.Forall2_impl; last exact PhaseGlobalValues.
+    move => global value Typed.
+    rewrite -(initializer_source_value_world typeids value (tg_t (modglob_type global))
+      FinalTypes FinalHeap FunctionIdentities).
+    exact Typed. }
   have RegisteredNames := registered_type_names IdentitiesLater.
   have SourceGlobalValues : List.Forall2 (fun g v =>
       value_typing s' typeids v (tg_t (modglob_type g))) mod_globals g_inits.
@@ -318,29 +299,12 @@ Proof.
   have ElementValues : List.Forall2 (fun e refs =>
       List.Forall (fun ref => value_typing s' typeids (VAL_ref ref)
         (T_ref (modelem_type e))) refs) mod_elems r_inits.
-  { apply Forall2_spec; first by apply List.Forall2_length in Hinstelem.
-    move => n element refs Element References.
-    destruct (Forall2_lookup Hmelemtype Element) as [source_type [TypeSlot Typed]].
-    destruct (Forall2_lookup Hinstelem Element) as [values [ValueSlot Reductions]].
-    rewrite References in ValueSlot. injection ValueSlot as <-.
-    unfold module_elem_typing in Typed.
-    destruct element as [reference initializers mode].
-    destruct Typed as [Same [Initializers Mode]]. simpl in *. subst source_type.
-    apply Forall_spec. move => j ref Reference.
-    destruct (Forall2_nth_impl' Reductions Reference) as [bes [Expression Reduction]].
-    destruct (Forall_lookup Initializers Expression) as [Constant Entry].
-    rewrite -Htypeids.
-    change (value_typing s' (inst_defined_types (f_inst f_init)) (VAL_ref ref)
-      (T_ref reference)).
-    eapply extended_init_value_typing with
-      (C := const_context_add_globals Cinit gts) (f := f_init);
-      try eassumption.
-    - change (be_typing
-        (initializer_type_names (const_context_add_globals Csource gts) typeids)
-        bes (Tf nil [::T_ref reference])).
-      by apply initializer_source_type_names.
-    - symmetry. exact Htypeids.
-  }
+  { eapply List.Forall2_impl; last exact PhaseElementValues.
+    move => element refs Typed.
+    eapply List.Forall_impl; last exact Typed. move => ref Accepted.
+    rewrite -(initializer_source_value_world typeids (VAL_ref ref) (T_ref (modelem_type element))
+      FinalTypes FinalHeap FunctionIdentities).
+    exact Accepted. }
   have NewElementsTyped := closed_element_instances_typed RegisteredNames ElementValues Helements.
   have AllocationWorld :
       s_funcs s' = s_funcs s ++ map (fun code => gen_func_instance code inst) mod_funcs /\
@@ -360,7 +324,9 @@ Proof.
   { extract_premise.
     destruct s, s1, s2, s3, s4, s5, s6; simpl in *; subst.
     repeat split; try reflexivity; try assumption.
-    by rewrite List.length_map in Hconjl3.
+    match goal with
+    | H : inst_mems inst = _ |- _ => rewrite List.length_map in H; exact H
+    end.
   }
   destruct AllocationWorld as [FunctionWorld [TableWorld [MemoryWorld [GlobalWorld
     [ElementWorld [DataWorld [FunctionAddresses [TableAddresses [MemoryAddresses
@@ -722,9 +688,7 @@ Proof.
     - by eapply store_extension_datas_typing; eauto.
     - apply Forall_spec. move => n data Data. by exists tt. }
   have TypedGC : List.Forall (fun object => gcinst_typing s' object = true) (s_gc s').
-  { have Objects : s_gc s' = s_gc s.
-    { rewrite (proj1 Hallocmodule) /=. exact GCunchanged. }
-    rewrite Objects. by eapply gcinsts_extension; eauto. }
+   { exact (initializer_final_heap_typed FinalTypes FinalHeap FunctionIdentities PhaseHeap). }
   assert (store_typing s') as HST'.
   { split.
     - by apply canonical_registry_validb_correct.
