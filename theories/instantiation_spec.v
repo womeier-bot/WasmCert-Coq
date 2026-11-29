@@ -93,7 +93,7 @@ Definition alloc_tab s tty: store_record * tableaddr :=
 Definition alloc_tabs (s : store_record) (ts : list table_type) : store_record * list tableaddr :=
   alloc_Xs alloc_tab s ts.
 
-Definition gen_mem_instance (lim : limits) : meminst :=
+Definition gen_mem_instance (lim : memory_type) : meminst :=
   let len := N.mul page_size lim.(lim_min) in
   {| meminst_data := mem_make len;
     meminst_type := lim;
@@ -109,7 +109,6 @@ Definition add_mem (s : store_record) (m_m : meminst) : store_record := {|
 |}.
 
 Definition alloc_mem (s : store_record) (m_mt : memory_type) : store_record * memaddr :=
-  let '{| lim_min := min; lim_max := maxo |} := m_mt in
   let memaddr := N.of_nat (List.length s.(s_mems)) in
   let meminst := gen_mem_instance m_mt in
   (add_mem s meminst, memaddr).
@@ -339,7 +338,8 @@ Definition datamode_valid (c: t_context) (dmode: module_datamode) : Prop :=
   | MD_active midx es =>
       exists memtype,
       lookup_N c.(tc_mems) midx = Some memtype /\
-      typing.be_typing c es (Tf nil [::T_num T_i32]) /\
+      typing.be_typing c es
+        (Tf nil [::Addressing.address_value_type memtype.(mt_address_type)]) /\
       const_exprs c es
   end.
 
@@ -602,7 +602,7 @@ Definition import_table_subtyping (t1 t2: table_type) : bool :=
     limits_subtyping t1.(tt_limits) t2.(tt_limits).
 
 Definition import_mem_subtyping (t1 t2: memory_type) : bool :=
-  limits_subtyping t1 t2.
+  (t1.(mt_address_type) == t2.(mt_address_type)) && limits_subtyping t1 t2.
 
 Definition import_global_subtyping (t1 t2: global_type) : bool :=
   t1 == t2.

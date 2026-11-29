@@ -231,8 +231,8 @@ Definition two_memory_legacy_access := {|
   |} :: nil;
   mod_tables := nil;
   mod_mems :=
-    {| modmem_type := {| lim_min := 1%N; lim_max := None |} |} ::
-    {| modmem_type := {| lim_min := 1%N; lim_max := None |} |} :: nil;
+    {| modmem_type := memory_type32 {| lim_min := 1%N; lim_max := None |} |} ::
+    {| modmem_type := memory_type32 {| lim_min := 1%N; lim_max := None |} |} :: nil;
   mod_globals := nil;
   mod_elems := nil;
   mod_datas := nil;
