@@ -20,6 +20,16 @@ Qed.
 Section Memory.
 Context `{memory : BlockUpdateMemory}.
 
+Lemma load_length m addr off width bs :
+  load m addr off width = Some bs ->
+  length bs = N.to_nat width.
+Proof.
+  unfold load. destruct (_ <=? _)%N; last discriminate.
+  unfold read_bytes. intro H. apply those_length in H.
+  rewrite length_map length_is_size size_iota in H.
+  rewrite nat_bin in H. symmetry. exact H.
+Qed.
+
 Local Lemma nth_error_iota start len i :
   (i < len)%coq_nat ->
   List.nth_error (iota start len) i = Some (start + i)%coq_nat.
