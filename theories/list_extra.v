@@ -115,10 +115,13 @@ Proof.
   - exact (IHxs (idx + 1) (f idx a :: acc)).
 Qed.
 
-Local Lemma mapi_aux_nth_error {A B} xs i (f : nat -> A -> B) idx :
-  nth_error (mapi_aux (idx, nil) f xs) i =
-  option_map (f (idx + i)) (nth_error xs i).
+(** Lookup, including the out-of-bounds case, without exposing the accumulator. *)
+Lemma nth_error_mapi {A B} (f : nat -> A -> B) xs i :
+  nth_error (mapi f xs) i = option_map (f i) (nth_error xs i).
 Proof.
+  unfold mapi.
+  change (f i) with (f (0 + i)).
+  generalize 0 as idx. intro idx.
   revert idx i. induction xs as [|x xs IH]; intros idx i.
   - destruct i; reflexivity.
   - simpl.
@@ -129,20 +132,6 @@ Proof.
     + rewrite IH. replace (idx + 1 + i) with (idx + S i) by lia.
       reflexivity.
 Qed.
-
-(** Lookup, including the out-of-bounds case, without exposing the accumulator. *)
-Lemma nth_error_mapi {A B} (f : nat -> A -> B) xs i :
-  nth_error (mapi f xs) i = option_map (f i) (nth_error xs i).
-Proof. apply mapi_aux_nth_error. Qed.
-
-Lemma mapi_nth_error {A B} xs i x (f : nat -> A -> B) :
-  nth_error xs i = Some x ->
-  nth_error (mapi f xs) i = Some (f i x).
-Proof. intro H. rewrite nth_error_mapi, H. reflexivity. Qed.
-
-Lemma mapi_nth_error_None {A B} xs i (f : nat -> A -> B) :
-  nth_error xs i = None -> nth_error (mapi f xs) i = None.
-Proof. intro H. rewrite nth_error_mapi, H. reflexivity. Qed.
 
 Local Lemma mapi_aux_length {A B} xs idx acc (f : nat -> A -> B) :
   length (mapi_aux (idx, acc) f xs) = length xs + length acc.
