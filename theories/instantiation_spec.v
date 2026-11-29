@@ -77,7 +77,7 @@ Definition add_table (s : store_record) (ti : tableinst) : store_record := {|
 
 Definition gen_table_instance (mt: table_type) ref: tableinst :=
   let '{| tt_limits := {| lim_min := min; lim_max := maxo |} as lim; tt_elem_type := ety |} := mt in
-  {| tableinst_elem := (List.repeat ref (N.to_nat min));
+  {| tableinst_elem := TableStorage.repeat (N.to_nat min) ref;
     tableinst_type := mt;
   |}.
   
@@ -273,7 +273,7 @@ Definition alloc_module (s : store_record) (m : module) (imps : list extern_valu
   (inst.(inst_datas) = i_ds) /\
   (inst.(inst_exports) = (map (get_exportinst inst) m.(mod_exports))).
 
-Definition dummy_table : tableinst := {| tableinst_elem := nil; tableinst_type := Build_table_type (Build_limits N0 None) T_funcref |}.
+Definition dummy_table : tableinst := {| tableinst_elem := TableStorage.empty; tableinst_type := Build_table_type (Build_limits N0 None) T_funcref AT_i32 |}.
 
 Definition module_func_typing (c : t_context) (mf : module_func) (tf : function_type) : Prop :=
   let '{| modfunc_type := x; modfunc_locals := t_locs; modfunc_body := b_es |} := mf in
@@ -321,7 +321,7 @@ Definition elemmode_valid (c: t_context) (emode: module_elemmode) (t: reference_
       lookup_N c.(tc_tables) tidx = Some tabtype /\
       let '{| tt_limits := t_lim; tt_elem_type := rt |} := tabtype in
       rt = t /\
-      typing.be_typing c es (Tf nil [::T_num T_i32]) /\
+      typing.be_typing c es (Tf nil [::Addressing.address_value_type tabtype.(tt_address_type)]) /\
       const_exprs c es
   | ME_declarative => True
   end.
@@ -598,6 +598,7 @@ Definition import_func_subtyping (t1 t2: function_type) : bool :=
   t1 == t2.
 
 Definition import_table_subtyping (t1 t2: table_type) : bool :=
+  (t1.(tt_address_type) == t2.(tt_address_type)) &&
   (t1.(tt_elem_type) == t2.(tt_elem_type)) &&
     limits_subtyping t1.(tt_limits) t2.(tt_limits).
 

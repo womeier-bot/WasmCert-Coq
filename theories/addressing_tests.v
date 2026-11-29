@@ -1,4 +1,4 @@
-(** Boundary regressions for production Memory64 validation and codecs. *)
+(** Boundary regressions for production Memory64/table64 validation and codecs. *)
 From Wasm Require Import datatypes addressing
   binary_format_parser binary_format_printer check_toks.
 From Stdlib Require Import Strings.Byte NArith List.
@@ -20,6 +20,21 @@ Proof. vm_compute. reflexivity. Qed.
 
 Example memory32_rejects_wide_limits :
   memtype_valid (Build_memory_type (lim 65537 None) AT_i32) = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example table64_maximum :
+  tabletype_valid (Build_table_type
+    (lim 18446744073709551615 None) T_funcref AT_i64) = true.
+Proof. vm_compute. reflexivity. Qed.
+
+Example table64_excess :
+  tabletype_valid (Build_table_type
+    (lim 18446744073709551616 None) T_funcref AT_i64) = false.
+Proof. vm_compute. reflexivity. Qed.
+
+Example table32_rejects_wide_limits :
+  tabletype_valid (Build_table_type
+    (lim 4294967296 None) T_funcref AT_i32) = false.
 Proof. vm_compute. reflexivity. Qed.
 
 Example address64_above_4GiB :
@@ -71,9 +86,11 @@ Example production_memory64_codec_round_trip :
     (fun n => parse_memory_type (n := n)) = Running.Singleton mt.
 Proof. vm_compute. reflexivity. Qed.
 
-Example table64_is_not_enabled :
-  check_toks [x70; x04; x00]
-    (fun n => parse_table_type (n := n)) = False.
+Example production_table64_codec_round_trip :
+  let tt := Build_table_type
+    (lim 18446744073709551615 (Some 18446744073709551615)) T_funcref AT_i64 in
+  check_toks (binary_of_table_type tt)
+    (fun n => parse_table_type (n := n)) = Running.Singleton tt.
 Proof. vm_compute. reflexivity. Qed.
 
 Example production_wide_memarg_codec_round_trip :

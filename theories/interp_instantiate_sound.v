@@ -62,7 +62,7 @@ Proof.
   }
   (* tables *)
   { apply Forall2_spec => //; first by rewrite List.length_map.
-    move => n mtable [tx ty] Htablenth Hftsnth.
+    move => n mtable [tx ty a] Htablenth Hftsnth.
     eapply all_projection in Htablecheck; eauto.
     simpl in *.
     unfold module_table_typing, module_table_type_checker in *; rewrite Htablecheck => /=.
@@ -346,7 +346,7 @@ Proof.
       constructor; apply r_global_get => /=.
       unfold sglob_val, sglob, sglob_ind in *; simpl in *.
       remove_bools_options.
-      unfold lookup_N in *.
+      lookup_N_to_nth_error.
       by erewrite nth_error_app_Some; eauto.
     }
   - subst.
@@ -395,7 +395,7 @@ Proof.
         eapply r_global_get => /=.
         unfold sglob_val, sglob, sglob_ind in *; simpl in *.
         remove_bools_options.
-        unfold lookup_N in *.
+        lookup_N_to_nth_error.
         by erewrite nth_error_app_Some; eauto.
       }
 Qed.

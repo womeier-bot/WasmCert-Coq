@@ -528,11 +528,11 @@ Definition binary_of_name (n : name) : list byte :=
 
 Definition binary_of_limits (l : limits) : list byte :=
   match l.(lim_max) with
-  | None => x00 :: leb128.encode_unsigned (bin_of_nat l.(lim_min))
+  | None => x00 :: leb128.encode_unsigned l.(lim_min)
   | Some max =>
     x01 ::
-    leb128.encode_unsigned (bin_of_nat l.(lim_min)) ++
-    leb128.encode_unsigned (bin_of_nat max)
+    leb128.encode_unsigned l.(lim_min) ++
+    leb128.encode_unsigned max
   end.
 
 Definition binary_of_address_limits (width: address_type) (lims: limits) : list byte :=
@@ -548,7 +548,7 @@ Definition binary_of_address_limits (width: address_type) (lims: limits) : list 
 
 Definition binary_of_table_type (t_ty : table_type) : list byte :=
   binary_of_reference_type t_ty.(tt_elem_type) ::
-  binary_of_limits t_ty.(tt_limits).
+  binary_of_address_limits t_ty.(tt_address_type) t_ty.(tt_limits).
 
 Definition binary_of_mutability (m : mutability) : list byte :=
   match m with
