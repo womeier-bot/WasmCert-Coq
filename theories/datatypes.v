@@ -3,7 +3,7 @@
     and https://webassembly.github.io/spec/core/exec/index.html **)
 (* (C) J. Pichon, M. Bodin - see LICENSE.txt *)
 
-From Wasm Require Export common numerics bytes memory simd.
+From Wasm Require Export common numerics bytes memory simd table_storage.
 From compcert Require common.Memdata.
 From Stdlib Require Import ZArith.
 
@@ -36,7 +36,7 @@ Definition u32_bound : N := 4294967296%N.
 
 Definition u8_bound : N := 256%N.
 
-(** Memory address widths; module indices remain u32. *)
+(** Address widths of memories and tables; module indices remain u32. *)
 Module AddressTypes.
 Inductive address_type : Set := AT_i32 | AT_i64.
 
@@ -239,6 +239,7 @@ optionally maximum size. The limits are given in numbers of entries.
 Record table_type : Set := {
   tt_limits : limits;
   tt_elem_type : reference_type;
+  tt_address_type : address_type;
 }.
 
 
@@ -293,8 +294,14 @@ Definition functype_valid (ft: function_type) : bool :=
 
 Definition table_limit_bound : N := (N.sub u32_bound 1%N).
 
+Definition table_limit_bound_for (a: address_type) : N :=
+  match a with
+  | AT_i32 => table_limit_bound
+  | AT_i64 => 18446744073709551615%N
+  end.
+
 Definition tabletype_valid (tt: table_type) : bool :=
-  limit_valid_range tt.(tt_limits) table_limit_bound.
+  limit_valid_range tt.(tt_limits) (table_limit_bound_for tt.(tt_address_type)).
 
 Definition mem_limit_bound : N := 65536%N.
 
@@ -860,7 +867,7 @@ never exceeds the maximum size of tabletype, if present.
 *)
 Record tableinst : Set := {
   tableinst_type : table_type;
-  tableinst_elem : list value_ref;
+  tableinst_elem : TableStorage.entries value_ref;
 }.
 
 

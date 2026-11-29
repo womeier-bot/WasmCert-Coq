@@ -48,9 +48,32 @@ Fixpoint bes_datacount_required (bes: expr) :=
 Section Operations.
   Context `{memory: BlockUpdateMemory} `{hfc: host_function_class}.
 
-(* Placeholder for better array lookup in the future. *)
+(* Traverse only the list, even when the binary index is much larger than a
+   host integer. No extraction override or unary index conversion is needed. *)
+Fixpoint lookup_N_bounded {T: Type} (l: list T) (n: N) : option T :=
+  match l with
+  | nil => None
+  | cons x xs =>
+      if N.eqb n 0 then Some x else lookup_N_bounded xs (N.pred n)
+  end.
+
 Definition lookup_N {T: Type} (l: list T) (n: N) : option T :=
-  List.nth_error l (N.to_nat n).
+  lookup_N_bounded l n.
+
+Lemma lookup_N_spec {T: Type} (l: list T) (n: N) :
+  lookup_N l n = List.nth_error l (N.to_nat n).
+Proof.
+  unfold lookup_N.
+  revert n; induction l as [|x xs IH]; intros n.
+  - destruct (N.to_nat n); reflexivity.
+  - simpl lookup_N_bounded.
+    destruct (N.eqb_spec n 0) as [->|Hnonzero]; first reflexivity.
+    rewrite IH Nnat.N2Nat.inj_pred.
+    destruct (N.to_nat n) eqn:Hnat.
+    + change (N.to_nat n = N.to_nat 0) in Hnat.
+      apply Nnat.N2Nat.inj in Hnat. contradiction.
+    + reflexivity.
+Qed.
 
 Definition empty_t_context := Build_t_context nil nil nil nil nil nil nil nil nil None nil.
 
@@ -263,7 +286,8 @@ Definition func_agree (t1 t2: function_type) : bool :=
   t1 == t2.
 
 Definition table_agree (t1 t2: table_type) : bool :=
-  (t1.(tt_elem_type) == t2.(tt_elem_type)).
+  (t1.(tt_elem_type) == t2.(tt_elem_type)) &&
+  (t1.(tt_address_type) == t2.(tt_address_type)).
 
 Definition mem_agree (t1 t2: memory_type) : bool :=
   t1.(mt_address_type) == t2.(mt_address_type).
@@ -920,7 +944,7 @@ Definition smem (s: store_record) (inst: moduleinst) (x: memidx) : option memins
   end.
 
 Definition tab_size (t: tableinst) : nat :=
-  length (tableinst_elem t).
+  TableStorage.size (tableinst_elem t).
 
 Definition stab_ind (s: store_record) (inst: moduleinst) (x: tableidx) : option tableaddr :=
   lookup_N inst.(inst_tables) x.
@@ -935,7 +959,7 @@ Definition stab_elem (s: store_record) (inst: moduleinst) (x: tableidx) (i: elem
   match lookup_N inst.(inst_tables) x with
   | Some tabaddr =>
       match lookup_N s.(s_tables) tabaddr with
-      | Some tab => lookup_N tab.(tableinst_elem) i
+      | Some tab => TableStorage.get tab.(tableinst_elem) (N.to_nat i)
       | _ => None
       end
   | _ => None
@@ -948,7 +972,7 @@ Definition stab_update (s: store_record) (inst: moduleinst) (x: tableidx) (i: el
       | Some tab =>
           if (N.ltb i (N.of_nat (tab_size tab))) then
             let: tab' := {| tableinst_type := tab.(tableinst_type);
-                           tableinst_elem := set_nth tabv tab.(tableinst_elem) (N.to_nat i) tabv |} in
+                            tableinst_elem := TableStorage.set tab.(tableinst_elem) (N.to_nat i) tabv |} in
             let: tabs' := set_nth tab' s.(s_tables) (N.to_nat tabaddr) tab' in
             Some (Build_store_record (s_funcs s) tabs' (s_mems s) (s_globals s) (s_elems s) (s_datas s))
           else None
@@ -1119,13 +1143,14 @@ Definition smem_grow (s: store_record) (inst: moduleinst) (x: memidx) (n: N) : o
 
 Definition growtable (tab: tableinst) (n: N) (tabinit: value_ref) : option tableinst :=
   let len := (N.of_nat (tab_size tab) + n)%N in
-  if N.leb u32_bound len then None
+  if N.leb (address_bound tab.(tableinst_type).(tt_address_type)) len then None
   else
     let: {| tt_limits := lim; tt_elem_type := tabtype |} := tab.(tableinst_type) in
     let lim' := {| lim_min := len; lim_max := lim.(lim_max) |} in
-    if limit_valid_range lim' table_limit_bound then
-      let elem' := tab.(tableinst_elem) ++ (List.repeat tabinit (N.to_nat n)) in
-      let tab' := {| tableinst_type := {| tt_limits := lim'; tt_elem_type := tabtype |}; tableinst_elem := elem' |} in
+    if limit_valid_range lim' (table_limit_bound_for tab.(tableinst_type).(tt_address_type)) then
+      let elem' := TableStorage.append tab.(tableinst_elem) (TableStorage.repeat (N.to_nat n) tabinit) in
+      let tab' := {| tableinst_type := {| tt_limits := lim'; tt_elem_type := tabtype;
+                        tt_address_type := tab.(tableinst_type).(tt_address_type) |}; tableinst_elem := elem' |} in
       Some tab'
     else
       None.
@@ -1216,6 +1241,7 @@ Definition memory_type_extension (t1 t2: memory_type) : bool :=
   limits_extension t1 t2.
 
 Definition table_type_extension (t1 t2: table_type) : bool :=
+  (t1.(tt_address_type) == t2.(tt_address_type)) &&
   (t1.(tt_elem_type) == t2.(tt_elem_type)) &&
   (limits_extension t1.(tt_limits) t2.(tt_limits)).
 
@@ -1645,6 +1671,18 @@ Definition cvtop_valid (t2: number_type) (op: cvtop) (t1: number_type) (s: optio
   ((op == CVO_reinterpret) && ((is_int_t t2 && is_float_t t1) || (is_float_t t2 && is_int_t t1)) && (s == None)).
 
 End Operations.
+
+Lemma lookup_N_nth_error {T: Type} (l: list T) n x :
+  lookup_N l n = Some x -> List.nth_error l (N.to_nat n) = Some x.
+Proof. rewrite lookup_N_spec. trivial. Qed.
+
+#[global] Hint Resolve lookup_N_nth_error : core.
+
+Ltac lookup_N_to_nth_error :=
+  repeat match goal with
+  | H: context [lookup_N _ _] |- _ => rewrite lookup_N_spec in H
+  | |- context [lookup_N _ _] => rewrite lookup_N_spec
+  end.
 
 #[export]
 Hint Unfold v_to_e: core.

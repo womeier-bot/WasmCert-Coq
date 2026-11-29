@@ -902,7 +902,9 @@ Definition parse_address_limits {n} : byte_parser (address_type * limits) n :=
       <*> parse_u64_as_N).
 
 Definition parse_table_type {n} : byte_parser table_type n :=
-  ((fun ety lims => {| tt_limits := lims; tt_elem_type := ety |}) <$> parse_reference_type) <*> parse_limits.
+  ((fun ety '(width, lims) =>
+    {| tt_limits := lims; tt_elem_type := ety; tt_address_type := width |})
+      <$> parse_reference_type) <*> parse_address_limits.
 
 Definition parse_memory_type {n} : byte_parser memory_type n :=
   (fun '(width, lims) => {| mt_limits := lims; mt_address_type := width |})

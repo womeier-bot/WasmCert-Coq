@@ -74,6 +74,7 @@ Lemma app_extract_vec_typing: forall sh os n v1,
 Proof.
   intros; unfold app_extract_vec.
   destruct (lookup_N _ _) eqn:Hlookup; last by destruct sh as [[] | []].
+  rewrite lookup_N_spec in Hlookup.
   by eapply Forall_lookup in Hlookup; last by eapply v128_extract_lanes_typing; eauto.
 Qed.
 
@@ -109,7 +110,7 @@ Proof.
   - (* Br_br_table *)
     rewrite catA size_cat addnK take_size_cat => //.
     rewrite cats0.
-    unfold lookup_N in *.
+    lookup_N_to_nth_error.
     eapply Forall_lookup with (x := j) (n := N.to_nat (Wasm_int.N_of_uint i32m c)) in Hconjr; eauto; last first.
     { rewrite List.nth_error_app1 => //.
       by lias.
@@ -123,7 +124,7 @@ Proof.
   - (* Br_br_table_oob *)
     rewrite catA size_cat addnK take_size_cat => //.
     rewrite cats0.
-    unfold lookup_N in *.
+    lookup_N_to_nth_error.
     eapply Forall_lookup with (x := i) (n := length iss) in Hconjr; eauto; last first.
     { rewrite List.nth_error_app2 => //.
       by rewrite Nat.sub_diag.
@@ -424,7 +425,7 @@ Lemma context_agree_func_type C C' n ft:
 Proof.
   move => Hext Hnth.
   unfold context_agree in Hext; remove_bools_options.
-  unfold lookup_N in *.
+  lookup_N_to_nth_error.
   eapply all2_nth_impl in H9 as [ft' [Hnth' Hfext]]; eauto.
   by unfold func_agree in Hfext; remove_bools_options; subst.
 Qed.
@@ -437,7 +438,7 @@ Lemma context_agree_table_type C C' n tabt:
 Proof.
   move => Hext Hnth.
   unfold context_agree in Hext; remove_bools_options.
-  unfold lookup_N in *.
+  lookup_N_to_nth_error.
   by eapply all2_nth_impl in H8 as [tabt' [Hnth' Htabext]]; eauto.
 Qed.
 
@@ -450,7 +451,7 @@ Lemma context_agree_mem_type C C' n memt:
 Proof.
   move => Hext Hnth.
   unfold context_agree in Hext; remove_bools_options.
-  unfold lookup_N in *.
+  lookup_N_to_nth_error.
   by eapply all2_nth_impl in H7 as [memt' [Hnth' Hmemext]]; eauto.
 Qed.
 
@@ -461,7 +462,7 @@ Lemma context_agree_global_type C C' n gt:
 Proof.
   move => Hext Hnth.
   unfold context_agree in Hext; remove_bools_options.
-  unfold lookup_N in *.
+  lookup_N_to_nth_error.
   eapply all2_nth_impl in H6 as [gt' [Hnth' Hfext]]; eauto.
   by unfold global_agree in Hfext; remove_bools_options; subst.
 Qed.
@@ -533,30 +534,70 @@ Proof.
     + apply IHHetype1; by rewrite_context_agree.
     + apply IHHetype2; by rewrite_context_agree.
   (* call_indirect *)
-  - rewrite_context_agree.
-    econstructor; eauto.
-    + by congruence.
+  - destruct (context_agree_table_type Hext H) as [tabt [Hnth Hagree]].
+    unfold table_agree in Hagree; move/andP in Hagree.
+    destruct Hagree as [Helem Haddr].
+    move/eqP in Helem; move/eqP in Haddr.
+    rewrite Haddr. eapply bet_call_indirect with (tabtype := tabt).
+    + exact Hnth.
+    + congruence.
     + by rewrite_context_agree.
   (* return_call_indirect *)
-  - rewrite_context_agree.
-    econstructor; eauto.
-    + by congruence.
+  - destruct (context_agree_table_type Hext H) as [tabt' [Hnth Hagree]].
+    unfold table_agree in Hagree; move/andP in Hagree.
+    destruct Hagree as [Helem Haddr].
+    move/eqP in Helem; move/eqP in Haddr.
+    rewrite Haddr. eapply bet_return_call_indirect with (tabt := tabt').
+    + exact Hnth.
+    + congruence.
     + by rewrite_context_agree.
     + by rewrite_context_agree.
-  (* table_copy *)
-  - rewrite_context_agree.
-    eapply context_agree_table_type in H as [tabt [Hnth Hagree]]; eauto.
-    unfold table_agree in Hagree; move/eqP in Hagree.
-    econstructor.
-    + by apply Hnth.
-    + reflexivity.
-    + by apply Hnth_ctxext.
-    + by rewrite - Hagree - H2.
+  (* table get *)
+  - destruct (context_agree_table_type Hext H) as [tabt [Hnth Hagree]].
+    unfold table_agree in Hagree; move/andP in Hagree.
+    destruct Hagree as [Helem Haddr].
+    move/eqP in Helem; move/eqP in Haddr.
+    rewrite Haddr. eapply bet_table_get; eauto. congruence.
+  (* table set *)
+  - destruct (context_agree_table_type Hext H) as [tabt [Hnth Hagree]].
+    unfold table_agree in Hagree; move/andP in Hagree.
+    destruct Hagree as [Helem Haddr].
+    move/eqP in Helem; move/eqP in Haddr.
+    rewrite Haddr. eapply bet_table_set; eauto. congruence.
+  (* table size: context agreement preserves the address width. *)
+  - destruct (context_agree_table_type Hext H) as [tabt [Hnth Hagree]].
+    unfold table_agree in Hagree; move/andP in Hagree.
+    destruct Hagree as [_ Haddr]. move/eqP in Haddr.
+    rewrite Haddr. by eapply bet_table_size.
+  (* table grow *)
+  - destruct (context_agree_table_type Hext H) as [tabt [Hnth Hagree]].
+    unfold table_agree in Hagree; move/andP in Hagree.
+    destruct Hagree as [Helem Haddr].
+    move/eqP in Helem; move/eqP in Haddr.
+    rewrite Haddr. eapply bet_table_grow; eauto. congruence.
+  (* table fill *)
+  - destruct (context_agree_table_type Hext H) as [tabt [Hnth Hagree]].
+    unfold table_agree in Hagree; move/andP in Hagree.
+    destruct Hagree as [Helem Haddr].
+    move/eqP in Helem; move/eqP in Haddr.
+    rewrite Haddr. eapply bet_table_fill; eauto. congruence.
+  (* table copy *)
+  - destruct (context_agree_table_type Hext H) as [td [Hd Hagreed]].
+    destruct (context_agree_table_type Hext H1) as [ts [Hs Hagrees]].
+    unfold table_agree in Hagreed, Hagrees.
+    move/andP in Hagreed; move/andP in Hagrees.
+    destruct Hagreed as [Hed Had]; destruct Hagrees as [Hes Has].
+    move/eqP in Hed; move/eqP in Had; move/eqP in Hes; move/eqP in Has.
+    rewrite Had Has. eapply bet_table_copy; eauto; congruence.
   (* table init *)
-  - rewrite_context_agree.
-    econstructor; first by eauto.
-    + by eauto.
-     + rewrite_context_agree. congruence.
+  - destruct (context_agree_table_type Hext H) as [tabt [Hnth Hagree]].
+    unfold table_agree in Hagree; move/andP in Hagree.
+    destruct Hagree as [Helem Haddr].
+    move/eqP in Helem; move/eqP in Haddr.
+    rewrite Haddr. eapply bet_table_init with (tabtype := tabt) (t := t).
+    + exact Hnth.
+    + congruence.
+    + by rewrite_context_agree.
   (* Memory accesses retain both address width and offset validity. *)
   - destruct (context_agree_mem_type Hext H) as [mt [Hnth Hagree]].
     unfold mem_agree in Hagree; move/eqP in Hagree. rewrite Hagree.
@@ -964,6 +1005,7 @@ Proof.
   destruct g0.
   remove_bools_options.
   move/eqP in Hif0.
+  lookup_N_to_nth_error.
   eapply component_extension_update; eauto; first by apply global_extension_refl.
   unfold global_extension => /=.
   rewrite eq_refl => /=.
@@ -994,6 +1036,7 @@ Proof.
   unfold_store_operations; remove_bools_options.
   destruct Hst as [Hft [Htt [Hmt [Hgt [Het Hdt]]]]].
   resolve_store_typing; simpl in *; clear Hft Htt Hmt Het Hdt.
+  lookup_N_to_nth_error.
   eapply Forall_set; eauto; last by apply nth_error_Some_length in Hoption1; lias.
   eapply Forall_lookup in Hoption1; eauto; simpl in *.
   destruct Hoption1 as [t' Ht]; remove_bools_options.
@@ -1016,10 +1059,9 @@ Proof.
   unfold table_extension, table_type_extension, limits_extension => /=; rewrite eq_refl => /=.
   apply/andP; split; first by lias.
   unfold tab_size in *; simpl in *.
-  erewrite nth_error_set_nth_length => //.
-  apply nth_error_nth with (x := (VAL_ref_null T_funcref)).
   move/N.ltb_spec0 in Hif.
-  by lias.
+  rewrite TableStorage.set_size; last by lias.
+  table_storage_view. by rewrite leqnn.
 Qed.
 
 Lemma stab_update_typing: forall s f x i v s' C tabt,
@@ -1039,10 +1081,13 @@ Proof.
   unfold_store_operations; remove_bools_options.
   destruct Hst as [Hft [Htt [Hmt [Hgt [Het Hdt]]]]].
   resolve_store_typing; simpl in *; clear Hft Hmt Hgt Het Hdt.
+  lookup_N_to_nth_error.
   eapply Forall_set; eauto; last by apply nth_error_Some_length in Hoption1; lias.
   eapply Forall_lookup in Hoption1; eauto; simpl in *.
   destruct Hoption1 as [vt Ht]; remove_bools_options.
   unfold tab_size in *; simpl in *.
+  table_storage_view.
+  rewrite TableStorage.set_spec; last by rewrite TableStorage.size_spec; move/N.ltb_spec0 in Hif; lias.
   erewrite set_nth_length; last by lias.
   move/eqP in Hif4.
   rewrite Hif4 eq_refl.
@@ -1075,6 +1120,8 @@ Proof.
   move/eqP in Hif1; rewrite - Hif1.
   unfold tab_size in *; simpl in *.
   do 2 (try (apply/andP; split => //)); try by lias.
+  all: table_storage_view.
+  all: try by apply/N.leb_spec0; lias.
   rewrite List.length_app List.repeat_length.
   by lias.
 Qed.
@@ -1102,8 +1149,9 @@ Proof.
   apply set_nth_In in Hin.
   destruct Hin as [-> | [m [Hneq Hnth]]].
   - unfold tableinst_typing => /=.
-    exists (Build_table_type (Build_limits (N.of_nat (length tableinst_elem) + i)%N (lim_max tt_limits)) tt_elem_type).
+    exists (Build_table_type (Build_limits (N.of_nat (length tableinst_elem) + i)%N (lim_max tt_limits)) tt_elem_type tt_address_type).
     unfold tabletype_valid => /=.
+    table_storage_view.
     rewrite Hif3 List.length_app List.repeat_length.
     replace (_ == _) with true; last first.
     { symmetry; apply/eqP. by lias. }
@@ -1115,7 +1163,7 @@ Proof.
     }
   - eapply List.Forall_forall in Htt; eauto.
     + by apply List.nth_error_In in Hnth.
-    + by apply nth_error_Some_length in Hoption2; lias.
+    + by apply lookup_N_nth_error in Hoption2; apply nth_error_Some_length in Hoption2; lias.
 Qed.
 
 Lemma selem_drop_extension: forall s f x s' C tref,
@@ -1158,7 +1206,7 @@ Proof.
   destruct Hin as [-> | [m [Hneq Hnth']]] => //=; first by exists tref.
   - eapply List.Forall_forall in Het; eauto.
     + by apply List.nth_error_In in Hnth'.
-    + by apply nth_error_Some_length in Hnthselem; lias.
+    + by apply lookup_N_nth_error in Hnthselem; apply nth_error_Some_length in Hnthselem; lias.
 Qed.
 
 Lemma mem_extension_store: forall m k off v tlen mem,
@@ -1310,7 +1358,7 @@ Proof.
     by lias.
   - eapply List.Forall_forall in Hmt; eauto.
     + by apply List.nth_error_In in Hnth'.
-    + by apply nth_error_Some_length in Hoption2; lias.
+    + by apply lookup_N_nth_error in Hoption2; apply nth_error_Some_length in Hoption2; lias.
 Qed.
 
 (* Currently same as store *)
@@ -1361,7 +1409,7 @@ Proof.
     by lias.
   - eapply List.Forall_forall in Hmt; eauto.
     by apply List.nth_error_In in Hnth'.
-  - by apply nth_error_Some_length in Hoption2; lias.
+  - by apply lookup_N_nth_error in Hoption2; apply nth_error_Some_length in Hoption2; lias.
 Qed.
 
 Lemma smem_store_vec_extension: forall s f n v marg s' C mt,
@@ -1411,7 +1459,7 @@ Proof.
     by lias.
   - eapply List.Forall_forall in Hmt; eauto.
     by apply List.nth_error_In in Hnth'.
-  - by apply nth_error_Some_length in Hoption2; lias.
+  - by apply lookup_N_nth_error in Hoption2; apply nth_error_Some_length in Hoption2; lias.
 Qed.
 
 Lemma smem_store_vec_lane_extension: forall s f n v width marg x s' C mt,
@@ -1461,7 +1509,7 @@ Proof.
     by lias.
   - eapply List.Forall_forall in Hmt; eauto.
     by apply List.nth_error_In in Hnth'.
-  - by apply nth_error_Some_length in Hoption2; lias.
+  - by apply lookup_N_nth_error in Hoption2; apply nth_error_Some_length in Hoption2; lias.
 Qed.
 
 Lemma smem_grow_extension: forall s f x n s' sz C mt,
@@ -1501,7 +1549,7 @@ Proof.
   resolve_store_typing; simpl in *; clear Hft Htt Hgt Het Hdt.
   apply List.Forall_forall.
   move => x0 Hin.
-  apply set_nth_In in Hin; last by apply nth_error_Some_length in Hoption2; lias.
+  apply set_nth_In in Hin; last by apply lookup_N_nth_error in Hoption2; apply nth_error_Some_length in Hoption2; lias.
   clear Hstext.
   destruct Hin as [-> | [m0 [Hneq Hnth']]] => //=.
   - eapply mem_extension_grow in Hoption1 as [??]; eauto.
@@ -1545,12 +1593,12 @@ Proof.
   resolve_store_typing; simpl in *; clear Hft Htt Hmt Hgt Het.
   apply List.Forall_forall.
   move => x0 Hin.
-  apply set_nth_In in Hin; last by apply nth_error_Some_length in Hnthsdata; lias.
+  apply set_nth_In in Hin; last by apply lookup_N_nth_error in Hnthsdata; apply nth_error_Some_length in Hnthsdata; lias.
   destruct Hin as [-> | [m [Hneq Hnth']]] => //=.
   - exists tt.
     by unfold datainst_typing.
   - eapply List.Forall_forall in Hdt; eauto.
-    by apply List.nth_error_In in Hnthsdata; eauto.
+    by apply lookup_N_nth_error in Hnthsdata; apply List.nth_error_In in Hnthsdata; eauto.
 Qed.
     
 (* Note that although config_typing gives a much stronger constraint on C', we allow much more flexibility here due to the need in inductive cases. *)
@@ -1768,16 +1816,18 @@ Qed.
 
 Lemma r_return_call_indirect_invert: forall hs s f v x y hs' s' f' a,
     reduce hs s f [:: $V v; AI_basic (BI_call_indirect x y)] hs' s' f' [:: AI_invoke a] ->
-    exists cl i,
-      $V v = $VN (VAL_int32 i) /\
+    exists cl i index tab,
+      $V v = $VN i /\
+        stab s (f_inst f) x = Some tab /\
+        Addressing.address_of_value tab.(tableinst_type).(tt_address_type) i = Some index /\
         lookup_N (s_funcs s) a = Some cl /\
         lookup_N (inst_types (f_inst f)) y = Some (cl_type cl) /\
-        stab_elem s (f_inst f) x (Wasm_int.N_of_uint i32m i) = Some (VAL_ref_func a).
+        stab_elem s (f_inst f) x index = Some (VAL_ref_func a).
 Proof.
   move => hs s f v x y hs' s' f' a Hreduce.
   dependent induction Hreduce => //.
   - by inversion H.
-  - by exists cl, i.
+  - by exists cl, i, index, tab.
   - by repeat (destruct ves => //).
   - destruct (lfill_singleton_invert H x) as [[? Hlheq] [-> ->]] => //.
     + by do 2 (destruct v as [v|v|v] => //=).
@@ -1858,7 +1908,7 @@ Proof.
     destruct Hft as [<- ?].
     apply ety_invoke.
     { unfold ext_func_typing.
-      by rewrite H0 -Hinj => //=.
+      by rewrite H2 -Hinj => //=.
     }
   - (* Return_call *)
     (* Due to the opsem being defined based on the corresponding reduction
@@ -1869,7 +1919,7 @@ Proof.
     by eapply ety_return_invoke; eauto.
   - (* Return_call_indirect *)
     apply r_return_call_indirect_invert in HReduce.
-    destruct HReduce as [cl [i [Hveq [Hnthfunc [Hnthinsttype Hstab]]]]].
+     destruct HReduce as [cl [i [index [tab [Hveq [Htable [Haddress [Hnthfunc [Hnthinsttype Hstab]]]]]]]]].
     replace (size extr1 + (size extr + 1) - 1) with (size extr1 + size extr); last by lias.
     rewrite catA take_size_cat; last by rewrite size_cat.
     unfold stab_elem in Hstab.
@@ -1940,7 +1990,7 @@ derived from the two transitive pairs on the suffixes. Stated as an individual l
     apply values_typing_size in H2_values.
     by lias.
   - (* Local_get *)
-    unfold lookup_N in *.
+    lookup_N_to_nth_error.
     eapply all2_nth_impl in Hloctype; eauto.
     destruct Hloctype as [vt [Hvaltype Hnth]].
     simplify_multieq.
@@ -1968,7 +2018,9 @@ derived from the two transitive pairs on the suffixes. Stated as an individual l
   - (* Table copy 1 *)
     destruct taby; simpl in *.
     remove_bools_options.
-    rewrite -cat1s; apply et_composition' with (t2s := [::T_num T_i32; T_ref (tt_elem_type extr)]).
+    rewrite -cat1s; apply et_composition' with
+      (t2s := [::Addressing.address_value_type tabx.(tableinst_type).(tt_address_type);
+                 T_ref tabx.(tableinst_type).(tt_elem_type)]).
     { resolve_e_typing.
       simplify_lists.
       apply instr_subtyping_weaken; reflexivity.
@@ -1977,7 +2029,9 @@ derived from the two transitive pairs on the suffixes. Stated as an individual l
   - (* Table copy 2 *)
     destruct taby; simpl in *.
     remove_bools_options.
-    rewrite -cat1s; apply et_composition' with (t2s := [::T_num T_i32; T_ref (tt_elem_type extr)]).
+    rewrite -cat1s; apply et_composition' with
+      (t2s := [::Addressing.address_value_type tabx.(tableinst_type).(tt_address_type);
+                 T_ref tabx.(tableinst_type).(tt_elem_type)]).
     { resolve_e_typing.
       simplify_lists.
       apply instr_subtyping_weaken; reflexivity.
@@ -1987,7 +2041,7 @@ derived from the two transitive pairs on the suffixes. Stated as an individual l
     destruct tab; simpl in *.
     remove_bools_options.
     specialize (inst_typing_elem_lookup HIT1 Hoption0) as [elemt [ei [Hselem [Helemt Hnthet]]]].
-    specialize (store_typing_elem_lookup HST1 H0) as [et Het].
+    specialize (store_typing_elem_lookup HST1 H1) as [et Het].
     simplify_multieq.
     unfold eleminst_typing in Helemt.
     destruct ei.
