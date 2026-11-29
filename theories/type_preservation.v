@@ -174,7 +174,7 @@ Lemma ext_mem_typing_extension: forall s s' a tf,
     store_extension s s' ->
     ext_mem_typing s a = Some tf ->
     exists tf', ext_mem_typing s' a = Some tf' /\
-    limits_extension tf tf'.
+    memory_type_extension tf tf'.
 Proof.
   move => s s' a tf Hext Htype.
   unfold ext_mem_typing in *.
@@ -495,10 +495,12 @@ Ltac rewrite_context_agree:=
       Hnth : lookup_N ?C'.(tc_tables) ?n = Some ?t,
       Helemtype: (tt_elem_type ?t) = ?tref |- _ =>
       let Htableagree := fresh "Htableagree" in
-      specialize (context_agree_table_type Hext Hnth) as [tabt_ctxext [Hnth_ctxext Htableagree]]; unfold table_agree in Htableagree; remove_bools_options; subst; try rewrite - Htableagree
+      specialize (context_agree_table_type Hext Hnth) as [tabt_ctxext [Hnth_ctxext Htableagree]];
+      unfold table_agree in *; remove_bools_options; subst
     | Hext : is_true (context_agree ?C ?C'),
       Hnth : lookup_N ?C.(tc_tables) ?n = Some ?t |- _ =>
-      specialize (context_agree_table_type Hext Hnth) as [tabt_ctxext [Hnth_ctxext Htableagree]]; unfold table_agree in *; remove_bools_options; subst
+      specialize (context_agree_table_type Hext Hnth) as [tabt_ctxext [Hnth_ctxext Htableagree]];
+      unfold table_agree in *; remove_bools_options; subst
     | Hext : is_true (context_agree ?C ?C'),
       Hnth : lookup_N ?C.(tc_mems) ?n = Some ?t |- _ =>
       (* Not creating fresh names to make sure this only triggers once -- a bit stupid *)
@@ -533,17 +535,18 @@ Proof.
   (* call_indirect *)
   - rewrite_context_agree.
     econstructor; eauto.
-    + by rewrite - Htableagree.
+    + by congruence.
     + by rewrite_context_agree.
   (* return_call_indirect *)
   - rewrite_context_agree.
     econstructor; eauto.
-    + by rewrite - Htableagree.
+    + by congruence.
     + by rewrite_context_agree.
     + by rewrite_context_agree.
   (* table_copy *)
   - rewrite_context_agree.
-    eapply context_agree_table_type in H as [tabt [Hnth Hagree]]; eauto; unfold table_agree in *; move/eqP in Hagree.
+    eapply context_agree_table_type in H as [tabt [Hnth Hagree]]; eauto.
+    unfold table_agree in Hagree; move/eqP in Hagree.
     econstructor.
     + by apply Hnth.
     + reflexivity.
@@ -552,12 +555,57 @@ Proof.
   (* table init *)
   - rewrite_context_agree.
     econstructor; first by eauto.
-    + by rewrite - Htableagree.
-     + by rewrite_context_agree.
+    + by eauto.
+     + rewrite_context_agree. congruence.
+  (* Memory accesses retain both address width and offset validity. *)
+  - destruct (context_agree_mem_type Hext H) as [mt [Hnth Hagree]].
+    unfold mem_agree in Hagree; move/eqP in Hagree. rewrite Hagree.
+    eapply bet_load with (mem := mt); eauto.
+    unfold Addressing.offset_valid in *. by rewrite <- Hagree.
+  - destruct (context_agree_mem_type Hext H) as [mt [Hnth Hagree]].
+    unfold mem_agree in Hagree; move/eqP in Hagree. rewrite Hagree.
+    eapply bet_load_vec with (mem := mt); eauto.
+    unfold Addressing.offset_valid in *. by rewrite <- Hagree.
+  - destruct (context_agree_mem_type Hext H) as [mt [Hnth Hagree]].
+    unfold mem_agree in Hagree; move/eqP in Hagree. rewrite Hagree.
+    eapply bet_load_vec_lane with (mem := mt); eauto.
+    unfold Addressing.offset_valid in *. by rewrite <- Hagree.
+  - destruct (context_agree_mem_type Hext H) as [mt [Hnth Hagree]].
+    unfold mem_agree in Hagree; move/eqP in Hagree. rewrite Hagree.
+    eapply bet_store with (mem := mt); eauto.
+    unfold Addressing.offset_valid in *. by rewrite <- Hagree.
+  - destruct (context_agree_mem_type Hext H) as [mt [Hnth Hagree]].
+    unfold mem_agree in Hagree; move/eqP in Hagree. rewrite Hagree.
+    eapply bet_store_vec with (mem := mt); eauto.
+    unfold Addressing.offset_valid in *. by rewrite <- Hagree.
+  - destruct (context_agree_mem_type Hext H) as [mt [Hnth Hagree]].
+    unfold mem_agree in Hagree; move/eqP in Hagree. rewrite Hagree.
+    eapply bet_store_vec_lane with (mem := mt); eauto.
+    unfold Addressing.offset_valid in *. by rewrite <- Hagree.
+  (* memory size *)
+  - destruct (context_agree_mem_type Hext H) as [mt [Hnth Hagree]].
+    unfold mem_agree in Hagree; move/eqP in Hagree.
+    rewrite Hagree. by eapply bet_memory_size.
+  (* memory grow *)
+  - destruct (context_agree_mem_type Hext H) as [mt [Hnth Hagree]].
+    unfold mem_agree in Hagree; move/eqP in Hagree.
+    rewrite Hagree. by eapply bet_memory_grow.
+  (* memory fill *)
+  - destruct (context_agree_mem_type Hext H) as [mt [Hnth Hagree]].
+    unfold mem_agree in Hagree; move/eqP in Hagree.
+    rewrite Hagree. by eapply bet_memory_fill.
   (* memory copy: both memory types may change independently. *)
   - destruct (context_agree_mem_type Hext H) as [mt_dst [Hdst Hagree_dst]].
     destruct (context_agree_mem_type Hext H0) as [mt_src [Hsrc Hagree_src]].
+    unfold mem_agree in Hagree_dst, Hagree_src.
+    move/eqP in Hagree_dst; move/eqP in Hagree_src.
+    rewrite Hagree_dst Hagree_src.
     by eapply bet_memory_copy; eauto.
+  (* memory init *)
+  - destruct (context_agree_mem_type Hext H) as [mt [Hnth Hagree]].
+    unfold mem_agree in Hagree; move/eqP in Hagree.
+    rewrite Hagree. eapply bet_memory_init; eauto.
+    by rewrite_context_agree.
 Qed.
 
 (* Two agreeing contexts respect typing of each other *)
@@ -1123,10 +1171,9 @@ Proof.
   remove_bools_options.
   apply write_bytes_meminst_preserve_type in HStore as [Htype Hlen].
   apply/andP; split; last by lias.
-  destruct m, mem.
-  unfold limits_extension.
-  simpl in *; subst.
-  by lias.
+  rewrite Htype.
+  unfold memory_type_extension, limits_extension.
+  by rewrite !eq_refl N.leb_refl.
 Qed.
 
 Lemma mem_extension_store_vec: forall m n v marg mem,
@@ -1139,10 +1186,9 @@ Proof.
   remove_bools_options.
   apply write_bytes_meminst_preserve_type in HStore as [Htype Hlen].
   apply/andP; split; last by lias.
-  destruct m, mem.
-  unfold limits_extension.
-  simpl in *; subst.
-  by lias.
+  rewrite Htype.
+  unfold memory_type_extension, limits_extension.
+  by rewrite !eq_refl N.leb_refl.
 Qed.
 
 Lemma mem_extension_store_vec_lane: forall m n v width marg x mem,
@@ -1155,10 +1201,9 @@ Proof.
   remove_bools_options.
   apply write_bytes_meminst_preserve_type in HStore as [Htype Hlen].
   apply/andP; split; last by lias.
-  destruct m, mem.
-  unfold limits_extension.
-  simpl in *; subst.
-  by lias.
+  rewrite Htype.
+  unfold memory_type_extension, limits_extension.
+  by rewrite !eq_refl N.leb_refl.
 Qed.
   
 Lemma mem_extension_grow: forall s m c mem t,
@@ -1170,7 +1215,7 @@ Proof.
   move => s m c mem t Htype HMGrow.
   unfold meminst_typing in Htype; destruct m.
   remove_bools_options.
-  unfold mem_extension, limits_extension => /=.
+  unfold mem_extension, memory_type_extension, limits_extension => /=.
   unfold mem_grow in HMGrow.
   unfold mem_size, mem_length in *.
   simpl in *.
@@ -1966,7 +2011,8 @@ derived from the two transitive pairs on the suffixes. Stated as an individual l
   - (* Memory copy 1 *)
     destruct mem.
     remove_bools_options.
-    rewrite -cat1s; apply et_composition' with (t2s := [::T_num T_i32; T_num T_i32]).
+    rewrite -cat1s; apply et_composition' with
+      (t2s := [::Addressing.address_value_type mem_dst.(meminst_type).(mt_address_type); T_num T_i32]).
     { resolve_e_typing.
       simplify_lists.
       apply instr_subtyping_weaken; by resolve_subtyping.
@@ -1975,7 +2021,8 @@ derived from the two transitive pairs on the suffixes. Stated as an individual l
   - (* Memory copy 2 *)
     destruct mem.
     remove_bools_options.
-    rewrite -cat1s; apply et_composition' with (t2s := [::T_num T_i32; T_num T_i32]).
+    rewrite -cat1s; apply et_composition' with
+      (t2s := [::Addressing.address_value_type mem_dst.(meminst_type).(mt_address_type); T_num T_i32]).
     { resolve_e_typing.
       simplify_lists.
       apply instr_subtyping_weaken; by resolve_subtyping.

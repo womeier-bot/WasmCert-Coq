@@ -3,7 +3,7 @@
    gallais.github.io/pdf/agdarsec18.pdf
 *)
 
-From Wasm Require Import datatypes_properties typing leb128 utf8.
+From Wasm Require Import datatypes_properties typing leb128 utf8 addressing addressing_parseque.
 From compcert Require Import Integers.
 From parseque Require Import Parseque.
 From Stdlib Require Import Strings.Byte ZArith.
@@ -52,10 +52,10 @@ Definition parse_u8_as_N {n} : byte_parser N n :=
     (assert_sized (extract parse_unsigned n) (fun sz => N.leb sz 2)).
 
 Definition parse_u32_as_N {n} : byte_parser N n :=
-  guardM
-    (fun n => if (N.leb n 4294967295%N) then Some n
-           else None)
-  (assert_sized (extract parse_unsigned n) (fun sz => N.leb sz 5)).
+  AddressingParseque.parse_address Addressing.AT_i32.
+
+Definition parse_u64_as_N {n} : byte_parser N n :=
+  AddressingParseque.parse_address Addressing.AT_i64.
 
 Definition assert_u32 {n} (k: N) : byte_parser N n :=
   guardM
@@ -314,7 +314,7 @@ Definition parse_alignment_exponent {n} : byte_parser N n :=
   parse_u32_as_N.
 
 Definition parse_static_offset {n} : byte_parser N n :=
-  parse_u32_as_N.
+  parse_u64_as_N.
 
 Definition parse_memarg {n} : byte_parser memarg n :=
   parse_alignment_exponent >>= (fun a =>
@@ -893,11 +893,20 @@ Definition parse_limits {n} : byte_parser limits n :=
   exact_byte x00 &> ((fun min => {| lim_min := min; lim_max := None |}) <$> parse_u32_as_N) <|>
   (exact_byte x01 &> ((fun min max => {| lim_min := min; lim_max := Some max |}) <$> parse_u32_as_N) <*> parse_u32_as_N).
 
+Definition parse_address_limits {n} : byte_parser (address_type * limits) n :=
+  ((fun lims => (AT_i32, lims)) <$> parse_limits) <|>
+  (exact_byte x04 &>
+    ((fun min => (AT_i64, {| lim_min := min; lim_max := None |})) <$> parse_u64_as_N)) <|>
+  (exact_byte x05 &>
+    ((fun min max => (AT_i64, {| lim_min := min; lim_max := Some max |})) <$> parse_u64_as_N)
+      <*> parse_u64_as_N).
+
 Definition parse_table_type {n} : byte_parser table_type n :=
   ((fun ety lims => {| tt_limits := lims; tt_elem_type := ety |}) <$> parse_reference_type) <*> parse_limits.
 
 Definition parse_memory_type {n} : byte_parser memory_type n :=
-  (fun lim => lim) <$> parse_limits.
+  (fun '(width, lims) => {| mt_limits := lims; mt_address_type := width |})
+    <$> parse_address_limits.
 
 Definition parse_mut {n} : byte_parser mutability n :=
   exact_byte x00 $> MUT_const <|>
