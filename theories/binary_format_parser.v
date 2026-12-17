@@ -19,6 +19,28 @@ Context
 Definition byte_parser A n := Parser Toks byte M A n.
 Definition be_parser n := byte_parser basic_instruction n.
 
+(* Parseque delays running the right alternative, but strict extraction
+   still builds it eagerly. Delay construction too, including the operand
+   parser after an opcode. Both wrappers disappear by reduction. *)
+Definition later {A n} (p : unit -> byte_parser A n) : byte_parser A n :=
+  MkParser (fun _ le ts => runParser (p tt) le ts).
+
+Definition later_box {A n} (p : unit -> Box (byte_parser A) n) : Box (byte_parser A) n :=
+  MkBox (fun _ lt => call (p tt) lt).
+
+Lemma later_alt {A n} (p q : byte_parser A n) :
+  (p <|> later (fun _ => q)) = (p <|> q).
+Proof. reflexivity. Qed.
+
+Lemma later_rand {A B n} (p : byte_parser A n) (q : Box (byte_parser B) n) :
+  (p &> later_box (fun _ => q)) = (p &> q).
+Proof. reflexivity. Qed.
+
+Local Notation "p <|> q" := (Combinators.alt p (later (fun _ => q)))
+  (at level 60, right associativity).
+Local Notation "p &> q" := (rand p (later_box (fun _ => q)))
+  (at level 50, left associativity).
+
 (* Given a parser, produce a new parser that also returns the number of tokens consumed by it. *)
 Definition sized_parser {T: Type} {n} (f: byte_parser T n) : byte_parser (T * N) n.
 Proof.
