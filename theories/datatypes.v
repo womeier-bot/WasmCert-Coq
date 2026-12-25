@@ -419,11 +419,7 @@ Inductive packed_type : Set := (* tp *)
 
 (** SIMD Interface **)
 (* SIMD instructions are grouped according to their type signatures. The Rocq
-formalisation skips the concrete AST of them but instead uses the binary format
-to represent the insturctions via an 'opcode'. Execution of these instructions
-is delegated to the reference implementation. Check src/SIMD_ops.ml for the
-interface.
-*)
+formalisation uses binary subopcodes; see simd_execute.v for their semantics. *)
 Inductive vshape_i: Set :=
   | VSI_8_16
   | VSI_16_8

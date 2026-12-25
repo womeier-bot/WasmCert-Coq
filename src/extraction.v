@@ -70,14 +70,6 @@ Extract Constant ocaml_arr_set_gen => "Parray_shim.set_gen".
 Extract Constant ocaml_arr_length => "Parray_shim.length".
 Extract Constant ocaml_arr_copy => "Parray_shim.copy".
 
-(* Requires some custom rerouting *)
-
-Extract Constant SIMD_ops.app_vunop_str => "SIMD_ops.app_vunop_str".
-Extract Constant SIMD_ops.app_vbinop_str => "SIMD_ops.app_vbinop_str".
-Extract Constant SIMD_ops.app_vternop_str => "SIMD_ops.app_vternop_str".
-Extract Constant SIMD_ops.app_vtestop_str => "SIMD_ops.app_vtestop_str".
-Extract Constant SIMD_ops.app_vshiftop_str => "SIMD_ops.app_vshiftop_str".
-
 Extraction "extract"
   Utility
   Extraction_instance

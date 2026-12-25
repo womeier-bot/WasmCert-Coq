@@ -10,7 +10,20 @@ The current project formalises Wasm version 2.0 with the following additions:
 - [+] Subtyping systems (from the future funcref/GC extension proposals);
 - [+] Tail-call.
 
-SIMD execution is implemented via the corresponding evaluation functions in the reference implementations. The Rocq mechanisation uses opaque opcodes (from the binary format) for parsing the SIMD instructions and handling their execution.
+Fixed-width SIMD128 execution is defined in Rocq. The parser groups binary
+subopcodes by operand signature; [simd_execute.v](theories/simd_execute.v)
+implements the unary, binary (including shuffle), ternary, test and shift
+groups. The extracted interpreter uses these same definitions. Loads, stores,
+splats and lane access use the existing operations in `theories/operations.v`.
+Relaxed SIMD is not included.
+
+The five entry points take 16-byte vectors in little-endian lane order. Shift
+counts and test results are four-byte i32 values. Integer calculations use
+unbounded intermediates and wrap on packing. Floating-point arithmetic uses
+the scalar semantics from `theories/numerics.v`, choosing positive canonical
+NaNs for unspecified NaN results. Abs, neg, pmin and pmax preserve the
+relevant input bits, including NaN payloads. See
+[simd_execute_tests.v](theories/simd_execute_tests.v) for executable examples.
 
 A large part of the old Wasm 1.0 formalisation has been published at [FM'21](https://link.springer.com/chapter/10.1007/978-3-030-90870-6_4), with many additions to the repository since then.
 
