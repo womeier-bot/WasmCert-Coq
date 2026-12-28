@@ -1444,7 +1444,7 @@ Lemma cat_cons_not_nil : forall T (xs : list T) y ys,
   xs ++ (y :: ys) <> [::].
 Proof. move => T xs y ys E. by move: (List.app_eq_nil _ _ E) => [? ?]. Qed.
 
-Lemma not_reduce_simple_nil : forall es', ~ reduce_simple [::] es'.
+Lemma not_reduce_simple_nil {binop_result : binop_policy} : forall es', ~ reduce_simple_with binop_result [::] es'.
 Proof.
   move => ? Hcontra.
   inversion Hcontra; subst.
@@ -2674,8 +2674,8 @@ Section Host.
 
 Context `{ho: host}.
 
-Lemma reduce_not_nil : forall hs hs' σ1 f es σ2 f' es',
-  reduce hs σ1 f es hs' σ2 f' es' -> es <> [::].
+Lemma reduce_not_nil {binop_result : binop_policy} : forall hs hs' σ1 f es σ2 f' es',
+  reduce_with binop_result hs σ1 f es hs' σ2 f' es' -> es <> [::].
 Proof.
   move => hs hs' σ1 f es σ2 f' es' Hred.
   elim: {σ1 f es f' σ2} Hred => //;
