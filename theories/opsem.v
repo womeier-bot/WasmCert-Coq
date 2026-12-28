@@ -40,6 +40,23 @@ Definition app_binop_det : binop_policy :=
 
 #[global] Existing Instance app_binop_det | 100.
 
+(** A policy whose results have the type of the first operand, used by
+  type preservation ([type_preservation]). **)
+Class binop_policy_typed (binop_result : binop_policy) := {
+  policy_typed : forall op v1 v2 v, binop_result op v1 v2 v -> typeof_num v = typeof_num v1;
+}.
+
+(** A policy computed by a function that fails exactly where [app_binop]
+  fails, used by the interpreter ([interpreter_ctx]) and progress. **)
+Class binop_policy_fn (binop_result : binop_policy) := {
+  policy_fn : binop -> value_num -> value_num -> option value_num;
+  policy_fn_some : forall op v1 v2 v, policy_fn op v1 v2 = Some v -> binop_result op v1 v2 v;
+  policy_fn_none : forall op v1 v2, policy_fn op v1 v2 = None -> app_binop op v1 v2 = None;
+}.
+
+#[global] Instance app_binop_det_fn : binop_policy_fn app_binop_det | 100.
+Proof. by refine {| policy_fn := app_binop |}. Defined.
+
 
 Section Policy.
 

@@ -22,6 +22,13 @@ Variable host_application_impl : host_state -> store_record -> function_type -> 
 Hypothesis host_application_impl_correct :
   (forall hs s ft hf vs hs' hres, (host_application_impl hs s ft hf vs = (hs', hres)) -> host_application hs s ft hf vs hs' hres).
 
+(* The permitted results of binary operators, computed by [policy_fn]. The
+   class defaults are WasmCert's deterministic [app_binop]. *)
+Context {binop_result : binop_policy} {binop_impl : binop_policy_fn binop_result}.
+Local Notation reduce := (reduce_with binop_result).
+Local Notation reduce_simple := (reduce_simple_with binop_result).
+Local Notation reduce_ctx := (@reduce_ctx _ _ _ binop_result).
+
 (** Automatically trying to infer what to put aside using the L0 context (r_label) **)
 Ltac infer_hole :=
   repeat match goal with
@@ -264,7 +271,7 @@ Proof.
            a case split on the failure case due to an attempt on using the default values
            of non-defaultable types *)
         { apply <<hs, (s, (Build_frame_ctx vs'' m (Build_frame (rev vs' ++ zs) i) es0, nil) :: (fc, lcs) :: ccs', (nil, nil), Some (AI_label m nil (to_e_list es))), N.add d 1>> => //=.
-          apply (@reduce_focus_pivot _ _ _ nil ([::(Build_frame_ctx vs'' m _ es0, nil)])) => //=.
+          apply (@reduce_focus_pivot _ _ _ _ nil ([::(Build_frame_ctx vs'' m _ es0, nil)])) => //=.
           apply (list_label_ctx_eval.(ctx_reduce)) => //=.
           rewrite split_n_is_take_drop in Hsplit; injection Hsplit as <- <-.
           eapply r_label with (lh := LH_base (rev (drop n vs0)) es0) => /=; subst; infer_hole.
@@ -514,7 +521,7 @@ Proof.
             (* Exiting the frame now. Note that this implementation does not 
                attempt to directly construct the next canonical cfg (les can be non-empty) *)
             apply <<hs, (s, cc :: ccs', (vs0 ++ lvs, les), None), N.sub d 1>> => //=.
-            apply (@reduce_focus_pivot _ _ _ [:: (Build_frame_ctx lvs lk lf les, nil)] nil) => //=.
+            apply (@reduce_focus_pivot _ _ _ _ [:: (Build_frame_ctx lvs lk lf les, nil)] nil) => //=.
             apply (list_label_ctx_eval.(ctx_reduce)) => //=.
             repeat rewrite cats0.
             resolve_reduce_ctx lvs les.
@@ -641,15 +648,15 @@ the condition that all values should live in the operand stack. *)
       (* [:: v2, v1 & ves'] *)
       (* typechecking the operation against the operands *)
       destruct (binop_typecheck v1 v2 t op) eqn:Htc.
-      { destruct (app_binop op v1 v2) as [v|] eqn:?.
+      { destruct (policy_fn op v1 v2) as [v|] eqn:?.
         (* Some v *)
         + apply <<hs, (s, (fc, lcs) :: ccs', (VAL_num v :: vs0, es0), None), d>> => //.
           resolve_reduce_ctx vs0 es0.
-          by apply r_simple, rs_binop_success.
+          by apply r_simple, rs_binop_success => //; apply policy_fn_some.
         (* None *)
         + apply <<hs, (s, (fc, lcs) :: ccs', (vs0, es0), Some AI_trap), d>> => //.
           resolve_reduce_ctx vs0 es0.
-          by apply r_simple, rs_binop_failure.
+          by apply r_simple, rs_binop_failure => //; apply policy_fn_none.
       }
       (* Ill-typed *)
       {

@@ -9,3 +9,7 @@
 ## Limitations
 - Unary operators (including `sqrt` and rounding), conversions and SIMD keep their deterministic NaN results.
 - The metatheory (type preservation, progress, interpreter soundness) is stated for the deterministic instance.
+
+## Policy-generic metatheory
+- `binop_policy_typed R` (results typed like the first operand) and `binop_policy_fn R` (a function computing `R` that fails exactly where `app_binop` fails), with deterministic instances `app_binop_det_typed` and `app_binop_det_fn` as class defaults.
+- The reduction lemmas of `contexts` (`ctx_reduce`, `reduce_ctx`, `reduce_focus*`), type preservation (`t_preservation`, `store_extension_reduce`, …), the context interpreter (`run_one_step_ctx`, whose binary operator case computes `policy_fn`) and `t_progress_interp_ctx` hold for every such policy. Implicit arguments default to the deterministic instances, so existing statements and callers are unchanged except explicit `@` applications.

@@ -11,9 +11,22 @@ Set Implicit Arguments.
 Unset Strict Implicit.
 Unset Printing Implicit Defensive.
 
+(** WasmCert's deterministic results have the type of their first operand. **)
+#[global] Instance app_binop_det_typed : binop_policy_typed app_binop_det | 100.
+Proof.
+  constructor. rewrite /app_binop_det => op v1 v2 v.
+  by elim: op; elim: v1; elim: v2 => //=; move => c1 c2 op H; destruct op; remove_bools_options.
+Qed.
+
 Section Host.
 
 Context `{ho: host}.
+
+(* Preservation holds for every policy whose results are typed like
+   [app_binop]'s; the class defaults are the deterministic ones. *)
+Context {binop_result : binop_policy} {binop_typed : binop_policy_typed binop_result}.
+Local Notation reduce := (reduce_with binop_result).
+Local Notation reduce_simple := (reduce_simple_with binop_result).
 
 (* Equality for the stateful parts (instances) of the typing context *)
 Definition inst_match C C' : bool :=
@@ -91,7 +104,7 @@ Proof.
     replace (typeof_num (app_unop op v)) with (typeof_num v); last by destruct op, v.
     by resolve_subtyping.
   - (* Binop_success *)
-    erewrite app_binop_type_preserve with (v1 := v1); eauto.
+    erewrite policy_typed with (v1 := v1); eauto.
     by resolve_subtyping.
   - (* Cvtop *)
     erewrite eval_cvt_type_preserve; eauto.
@@ -1710,7 +1723,7 @@ Lemma r_return_call_invert: forall hs s f i hs' s' f' a,
     lookup_N (inst_funcs (f_inst f)) i = Some a.
 Proof.
   move => hs s f i hs' s' f' a Hreduce.
-  dependent induction Hreduce => //.
+  clear binop_typed. dependent induction Hreduce => //.
   - by inversion H.
   - by repeat (destruct ves => //).
   - destruct (lfill_singleton_invert H x) as [[? Hlheq] [-> ->]] => //.
@@ -1726,7 +1739,7 @@ Lemma r_return_call_indirect_invert: forall hs s f v x y hs' s' f' a,
         stab_elem s (f_inst f) x (Wasm_int.N_of_uint i32m i) = Some (VAL_ref_func a).
 Proof.
   move => hs s f v x y hs' s' f' a Hreduce.
-  dependent induction Hreduce => //.
+  clear binop_typed. dependent induction Hreduce => //.
   - by inversion H.
   - by exists cl, i.
   - by repeat (destruct ves => //).

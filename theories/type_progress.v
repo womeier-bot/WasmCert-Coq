@@ -19,6 +19,9 @@ Variable host_application_impl : host_state -> store_record -> function_type -> 
 Hypothesis host_application_impl_correct :
   (forall hs s ft hf vs hs' hres, (host_application_impl hs s ft hf vs = (hs', hres)) -> host_application hs s ft hf vs hs' hres).
 
+Context {binop_result : binop_policy} {binop_impl : binop_policy_fn binop_result}.
+Local Notation reduce := (reduce_with binop_result).
+
 (* The progress property is derived from the interpreter. *)
 Definition t_progress_interp_ctx: forall (hs: host_state) (s: store_record) (f: frame) es ts,
   config_typing s (f, es) ts ->
@@ -29,7 +32,7 @@ Proof.
   (* initialise an interpreter cfg tuple *)
   destruct (interp_cfg_of_wasm (s, (f, es))) as [[[[s0 ccs] sc] oe] [Hfill Hvalid]].
   (* run the interpreter *)
-  remember (@run_one_step_ctx _ _ _ host_application_impl host_application_impl_correct hs (s0, ccs, sc, oe) 0%N) as res.
+  remember (@run_one_step_ctx _ _ _ host_application_impl host_application_impl_correct binop_result binop_impl hs (s0, ccs, sc, oe) 0%N) as res.
   destruct res as [hs' [[[s' ccs'] sc'] oe'] d Hred Hvalid' | s' f' vs Hvalfill | s' f' Htrapfill | Hcontra | Hcontra]; clear Heqres.
   (* step *)
   - unfold reduce_ctx in Hred.

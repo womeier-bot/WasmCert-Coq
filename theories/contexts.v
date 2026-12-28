@@ -32,10 +32,10 @@ Class eval_ctx (ctx_t: Type): Type :=
     ctx_fill: list administrative_instruction -> ctx_t -> list administrative_instruction;
     ctx_frame_mask: ctx_t -> frame -> frame;
     ctx_frame_cond: ctx_t -> frame -> frame -> Prop;
-    ctx_reduce: forall (ctx: ctx_t) hs s f es hs' s' f' es',
+    ctx_reduce: forall (binop_result : binop_policy) (ctx: ctx_t) hs s f es hs' s' f' es',
       ctx_frame_cond ctx f f' ->
-      reduce hs s (ctx_frame_mask ctx f) es hs' s' (ctx_frame_mask ctx f') es' ->
-      reduce hs s f (ctx_fill es ctx) hs' s' f' (ctx_fill es' ctx);
+      reduce_with binop_result hs s (ctx_frame_mask ctx f) es hs' s' (ctx_frame_mask ctx f') es' ->
+      reduce_with binop_result hs s f (ctx_fill es ctx) hs' s' f' (ctx_fill es' ctx);
   }.
 
 End EvalContext.
@@ -58,6 +58,7 @@ Definition seq_ctx : Type := (list value) * (list administrative_instruction).
 Instance seq_ctx_eval : eval_ctx seq_ctx :=
   {| ctx_fill := (fun es ctx => (vs_to_es (fst ctx) ++ es ++ snd ctx)); ctx_frame_mask := fmask0; ctx_frame_cond := fcond0 |}.
 Proof.
+  move => binop_result.
   move => ctx hs s f es hs' s' f' es' _ Hred.
   by eapply r_label with (lh := LH_base (rev (fst ctx)) (snd ctx)); eauto.
 Defined.
@@ -89,6 +90,7 @@ Instance label_ctx_eval: eval_ctx label_ctx :=
   {| ctx_fill := label_ctx_fill;
      ctx_frame_mask := fmask0; ctx_frame_cond := fcond0 |}.
 Proof.
+  move => binop_result.
   move => [lvs lk lces les] hs s f es hs' s' f' es' _ Hred.
   eapply r_label with (lh := LH_rec (rev lvs) lk lces (LH_base nil nil) les); eauto => //; by rewrite /label_ctx_fill /= cats0.
 Defined.
@@ -122,6 +124,7 @@ Instance frame_ctx_eval: eval_ctx frame_ctx :=
     ctx_frame_cond := (fun _ f1 f2 => f1 = f2);
   |}.
 Proof.
+  move => binop_result.
   move => [lvs lk lf les] hs s f es hs' s' f' es' /= <- Hred /=.
   eapply r_label with (lh := LH_base (rev lvs) les); eauto => //=; try by rewrite -cat1s.
   by apply r_frame.
@@ -144,6 +147,7 @@ Instance list_ctx_eval {T: Type} (ctx_p: eval_ctx T): eval_ctx (list T) :=
     ctx_frame_cond := ctx_frame_cond_list
   |}.
 Proof.
+  move => binop_result.
   elim => //.
   move => ctx ctxs' IH hs s f es hs' s' f' es' /=[Hcond Hconds] /=Hred /=.
   apply ctx_p.(ctx_reduce) in Hred => //=.
@@ -184,6 +188,7 @@ Instance list_label_ctx_eval : eval_ctx (list label_ctx) :=
     ctx_frame_cond := fcond0;
     |}.
 Proof.
+  move => binop_result.
   elim => //.
   move => [lvs lk lces les] ctxs' IH hs s f es hs' s' f' es' _ Hred /=.
   rewrite /fmask0 in Hred.
@@ -204,6 +209,7 @@ Instance list_frame_ctx_eval : eval_ctx (list frame_ctx) :=
     ctx_frame_cond := (fun _ f1 f2 => f1 = f2);
     |}.
 Proof.
+  move => binop_result.
   case => //.
   move => ctx ctxs'; move: ctxs' ctx.
   elim => //.
@@ -223,6 +229,7 @@ Instance closure_ctx_eval: eval_ctx closure_ctx :=
      ctx_frame_cond := (fun _ f1 f2 => f1 = f2);
   |}.
 Proof.
+  move => binop_result.
   move => [fc lcs] hs s f es hs' s' f' es' <- Hred.
   apply ctx_reduce => //.
   by apply list_label_ctx_eval.(ctx_reduce) => //. 
@@ -239,6 +246,7 @@ Instance list_closure_ctx_eval : eval_ctx (list closure_ctx) :=
     ctx_frame_cond := (fun _ f1 f2 => f1 = f2);
     |}.
 Proof.
+  move => binop_result.
   case => //.
   move => ctx ctxs'; move: ctxs' ctx.
   elim => //.
@@ -1092,6 +1100,9 @@ Qed.
 End Typing.
 
 Section Reduction.
+
+Context {binop_result : binop_policy}.
+Local Notation reduce := (reduce_with binop_result).
 
 (** Auxiliary definition for reductions between context tuples. **)
 Definition reduce_ctx (hs hs': host_state) (cfg cfg': cfg_tuple_ctx) : Prop :=
